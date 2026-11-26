@@ -1,3 +1,5 @@
+package com.scaccomatto.logic;
+
 import java.util.HashMap;
 
 public class OpeningDetector {
@@ -29,7 +31,7 @@ public class OpeningDetector {
     }
 
     /** Starts working out the opening book in the background while the menu is up. */
-    static void warmUp() {
+    public static void warmUp() {
         if (sharedBook != null) return;
         Thread t = new Thread(OpeningDetector::book, "opening-book");
         t.setDaemon(true);
@@ -154,7 +156,8 @@ public class OpeningDetector {
 
     private static void loadEmbeddedOpeningBook(HashMap<String, OpeningEntry> openingBook) {
         if (OpeningBookData.LINES == null || OpeningBookData.LINES.length == 0) return;
-        Board board = new Board(null);
+        // replayed on Argus's board: no screen code, so this works anywhere (Android too)
+        argus.board.Board board = new argus.board.Board();
         for (String line : OpeningBookData.LINES) {
             if (line == null || line.isEmpty()) continue;
             if (line.startsWith("eco\t")) continue; // header
@@ -169,7 +172,7 @@ public class OpeningDetector {
             int totalPlies = countPlies(tokens);
             if (totalPlies == 0) continue;
 
-            board.resetToStartPosition();
+            board.setFen(argus.board.Board.STARTPOS_FEN);
             int depth = 0;
             for (String token : tokens) {
                 if (token == null || token.isEmpty()) continue;
@@ -179,13 +182,14 @@ public class OpeningDetector {
                 String cleanMove = token.replaceAll("[+#!?]", "");
                 if (cleanMove.isEmpty()) continue;
 
-                boolean ok = board.applyMoveFromNotation(cleanMove);
-                if (!ok) {
+                int move = argus.book.San.parse(board, cleanMove);
+                if (move == argus.move.Move.NONE) {
                     break;
                 }
+                board.makeMove(move);
                 depth++;
                 if (depth == totalPlies) {
-                    String key = simplifyFen(board.generateFEN());
+                    String key = simplifyFen(board.toFen());
                     updateBookEntry(openingBook, key, name, depth, eco);
                 }
             }
@@ -274,10 +278,10 @@ public class OpeningDetector {
     }
 
     private static class OpeningEntry {
-        final String name;
-        final int depth;
+        public final String name;
+        public final int depth;
 
-        OpeningEntry(String name, int depth, String eco) {
+        public OpeningEntry(String name, int depth, String eco) {
             this.name = name;
             this.depth = depth;
         }

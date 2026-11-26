@@ -42,7 +42,7 @@ public class AchievementsScreen extends JPanel {
         JFrame frame = (JFrame) SwingUtilities.getWindowAncestor(this);
         if (frame == null) return;
         resetting = true;
-        SpinnerLoader cover = SpinnerLoader.show(frame, UiTheme.DARK);
+        SpinnerLoader cover = SpinnerLoader.show(frame);
         long started = System.currentTimeMillis();
         Thread t = new Thread(() -> {
             Achievements.resetAll();
@@ -252,6 +252,7 @@ public class AchievementsScreen extends JPanel {
         g2.setPaint(new GradientPaint(0, 0, BG_TOP, 0, getHeight(), BG_BOTTOM));
         g2.fillRect(0, 0, getWidth(), getHeight());
         g2.dispose();
+        MenuBackdrop.paintStill(this, g);       // the menu picture, still and softly blurred
     }
 
     private static Graphics2D smooth(Graphics g) {

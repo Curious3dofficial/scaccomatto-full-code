@@ -22,6 +22,13 @@ public class IsLegal {
                         if (p.isValidMove(r, c, tr, tc, board)) {
                             // simulate move
                             Piece captured = board[tr][tc];
+                            // en passant: the pawn taken isn't on the square moved to, and taking
+                            // it can open a line to the king (e.g. a rook along the same rank)
+                            Piece passed = null;
+                            if (p instanceof Pawn && captured == null && tc != c) {
+                                passed = board[r][tc];
+                                board[r][tc] = null;
+                            }
                             board[tr][tc] = p;
                             board[r][c] = null;
 
@@ -30,6 +37,7 @@ public class IsLegal {
                             // undo
                             board[r][c] = p;
                             board[tr][tc] = captured;
+                            if (passed != null) board[r][tc] = passed;
 
                             if (!kingInCheck) {
                                 moves.add(new int[]{r, c, tr, tc});

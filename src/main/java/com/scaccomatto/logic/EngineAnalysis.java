@@ -1,3 +1,5 @@
+package com.scaccomatto.logic;
+
 public class EngineAnalysis {
     public String bestMove;
     public int evaluation; // In centipawns (100 = 1 pawn advantage)

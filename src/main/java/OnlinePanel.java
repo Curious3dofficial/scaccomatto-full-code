@@ -1477,8 +1477,52 @@ public class OnlinePanel extends JPanel {
                 && lobby.incrementSeconds() == clock.incrementSeconds;
     }
 
+    // ── rating-based matching ──────────────────────────────────────────────
+    // Signed in: Join Game looks for players close to your rating first, and the range
+    // (quietly -- the player only ever sees "Looking for a ... game")
+    // grows the longer you wait. After a minute with nobody found, the search stops.
+    // Guests (no rating) take anyone straight away, but also stop after a minute.
+    /** {seconds searched, how far from your rating is fine}. */
+    private static final int[][] RATING_RANGES = {{0, 100}, {10, 200}, {20, 350}, {30, 600}, {45, 1000}};
+    /** The last step also takes players with no rating (guests, games on this network). */
+    private static final int LAST_RANGE = 1000;
+    /** How long Join Game searches before giving up. */
+    private static final long SEARCH_LIMIT_MS = 60_000;
+
+    private static int ratingRange(long searchedMs) {
+        int range = RATING_RANGES[0][1];
+        for (int[] step : RATING_RANGES) if (searchedMs >= step[0] * 1000L) range = step[1];
+        return range;
+    }
+
+    /** A player's rating from their account, or null (a guest, or it couldn't be read). Blocking. */
+    private static Double ratingOf(String uid) {
+        if (uid == null || uid.isBlank()) return null;
+        try {
+            Object v = FirebaseLink.get("players/" + uid + "/rating");
+            return v instanceof Number ? ((Number) v).doubleValue() : null;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     private void matchmakingLoop(int run, String variant, TimePreset clock) {
+        final long searchStarted = System.currentTimeMillis();
+        Double myRatingRead = null;
+        if (FirebaseLink.signedInToAccount()) {
+            try { myRatingRead = ratingOf(FirebaseLink.uid()); } catch (Exception ignored) { }
+        }
+        final Double myRating = myRatingRead;
+        final java.util.Map<String, Double> ratings = new java.util.HashMap<>();   // this search's lookups
         while (matchmaking && run == matchmakingRun) {
+            if (System.currentTimeMillis() - searchStarted >= SEARCH_LIMIT_MS) {
+                SwingUtilities.invokeLater(() -> {
+                    if (!matchmaking || run != matchmakingRun) return;
+                    stopMatchmaking();
+                    setProgressStatus("Nobody found this time. Try again in a bit.");
+                });
+                return;
+            }
             List<LocalLobbyDiscovery.Lobby> lobbies;
             try {
                 lobbies = LocalLobbyDiscovery.scan(1500);
@@ -1514,11 +1558,35 @@ public class OnlinePanel extends JPanel {
             if (FirebaseLink.signedInToAccount()) {
                 for (LocalLobbyDiscovery.Lobby l : lobbies) if (OnlineRelay.isOnline(l)) onlineCodes.add(l.code());
             }
+            int range = myRating == null ? -1 : ratingRange(System.currentTimeMillis() - searchStarted);
             LocalLobbyDiscovery.Lobby best = null;
+            double bestGap = Double.MAX_VALUE;
             for (LocalLobbyDiscovery.Lobby l : lobbies) {
                 if (!matchesUs(l, variant, clock)) continue;
                 if (!OnlineRelay.isOnline(l) && onlineCodes.contains(l.code())) continue;
-                if (best == null || l.code().compareTo(best.code()) < 0) best = l;
+                double gap = 0;
+                if (myRating != null) {
+                    Double theirs = null;
+                    if (OnlineRelay.isOnline(l)) {
+                        String uid = l.hostName();
+                        if (!ratings.containsKey(uid)) ratings.put(uid, ratingOf(uid));
+                        theirs = ratings.get(uid);
+                    }
+                    // no rating known (a guest, or a game on this network): only in the last step
+                    if (theirs == null) {
+                        if (range < LAST_RANGE) continue;
+                        gap = Double.MAX_VALUE / 2;
+                    } else {
+                        gap = Math.abs(theirs - myRating);
+                        if (gap > range) continue;
+                    }
+                }
+                // the closest rating first; then the same order everyone uses, so two
+                // searchers always settle on the same game
+                if (best == null || gap < bestGap || (gap == bestGap && l.code().compareTo(best.code()) < 0)) {
+                    best = l;
+                    bestGap = gap;
+                }
             }
             String mine = myPublicCode;
             if (best != null && (mine == null || best.code().compareTo(mine) < 0)) {
@@ -2012,6 +2080,7 @@ public class OnlinePanel extends JPanel {
         final Runnable[] setHostLock = { null };
         final ActionCard[] hostActionRef = { null };
         cancelAction.addActionListener(event -> {
+            SoundManager.playExtraSound(SoundManager.BACK);
             // While waiting: CANCEL just stops hosting and unlocks the
             // popup (stays open). Otherwise it closes the popup.
             if (hostingFromPopup[0]) {
@@ -2094,6 +2163,7 @@ public class OnlinePanel extends JPanel {
         joinCancel.setTitleSize(38f);
         final boolean[] joiningFromPopup = { false };
         joinCancel.addActionListener(event -> {
+            SoundManager.playExtraSound(SoundManager.BACK);
             // Cancelling mid-join also drops the connection attempt.
             if (joiningFromPopup[0]) {
                 onHostConnected = null;
@@ -2461,6 +2531,9 @@ public class OnlinePanel extends JPanel {
         button.setFocusPainted(false);
         button.setBorder(BorderFactory.createLineBorder(CARD_BORDER, 1, true));
         button.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        if (SoundManager.BACK.equals(SoundManager.clickFor(text))) {
+            button.addActionListener(e -> SoundManager.playExtraSound(SoundManager.BACK));
+        }
         return button;
     }
 
@@ -2619,7 +2692,7 @@ public class OnlinePanel extends JPanel {
             // outline before, which read closer to a decorative badge than
             // a clearly "chosen" control.
             if (selected) {
-                g2.setColor(UiTheme.inkFill(TEXT_DARK));
+                g2.setColor(TEXT_DARK);
                 g2.fillRoundRect(0, 0, getWidth(), getHeight(), arc, arc);
             } else {
                 g2.setColor(blend(NORMAL_BG, HOVER_BG, hover.value()));
@@ -3354,7 +3427,7 @@ public class OnlinePanel extends JPanel {
         protected void paintComponent(Graphics g) {
             int w0 = getWidth(), h0 = getHeight();
             if (fade <= 0.001f || w0 <= 0 || h0 <= 0) { super.paintComponent(g); return; }
-            String key = w0 + "x" + h0 + "|" + UiTheme.VERSION + "|" + UiTheme.DARK;
+            String key = w0 + "x" + h0;
             if (look == null || !key.equals(lookKey)) {
                 GraphicsConfiguration gc = getGraphicsConfiguration();
                 look = gc != null ? gc.createCompatibleImage(w0, h0, Transparency.TRANSLUCENT)

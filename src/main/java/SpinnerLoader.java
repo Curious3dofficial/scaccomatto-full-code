@@ -16,14 +16,12 @@ import java.util.HashMap;
 import java.util.Map;
 
 /**
- * Spinner Loader: a plain full-window cover -- ivory (Light) or the dark charcoal
- * (Dark) -- with one round spinner in the middle (grey in Light, purple in Dark).
- * It fades in, spins for as long as it's needed, and fades back out.
+ * Spinner Loader: a plain ivory full-window cover with one grey round spinner in the
+ * middle. It fades in, spins for as long as it's needed, and fades back out.
  *
- * <p>Used for switching the theme: the cover fades in already in the colours of the
- * theme being switched to, a fresh copy of the app starts underneath in that theme,
- * opens straight on Settings behind the same cover, and only then does the old copy
- * close and the cover fade away -- so the switch reads as one short loading moment.
+ * <p>Also used to restart the app (after a Storage & Data change): a fresh copy starts
+ * underneath, opens straight on Settings behind the same cover, and only then does the
+ * old copy close and the cover fade away -- so it reads as one short loading moment.
  */
 final class SpinnerLoader extends JComponent {
 
@@ -31,15 +29,12 @@ final class SpinnerLoader extends JComponent {
     private static final Color GREY = new Color(0x8E, 0x87, 0x7C);
     private static final int FADE_MS = 280;
 
-    /** 0 = the Light look, 1 = the Dark look, in between while it crossfades from one to the other. */
-    private float look;
     private float alpha;
     private final long born = System.nanoTime();
     private final Timer ticker;
     private Timer fader;
 
-    private SpinnerLoader(boolean dark, float startAlpha) {
-        this.look = dark ? 1f : 0f;
+    private SpinnerLoader(float startAlpha) {
         this.alpha = startAlpha;
         setOpaque(false);
         // swallow the mouse so nothing underneath can be clicked while loading
@@ -58,14 +53,14 @@ final class SpinnerLoader extends JComponent {
 
     // ── showing and hiding ──────────────────────────────────────────────────
 
-    /** Covers the whole window, fading in. {@code dark} picks the colours. */
-    static SpinnerLoader show(JFrame frame, boolean dark) {
-        return install(frame, dark, 0f, null);
+    /** Covers the whole window, fading in. */
+    static SpinnerLoader show(JFrame frame) {
+        return install(frame, 0f, null);
     }
 
     /** Same, but already fully covering (no fade in); {@code then} runs once it's up. */
-    private static SpinnerLoader install(JFrame frame, boolean dark, float startAlpha, Runnable shown) {
-        SpinnerLoader l = new SpinnerLoader(dark, startAlpha);
+    private static SpinnerLoader install(JFrame frame, float startAlpha, Runnable shown) {
+        SpinnerLoader l = new SpinnerLoader(startAlpha);
         // It rides as the window's glass pane: that always covers the whole window,
         // from the very first frame, above everything else in it.
         l.previousGlass = frame.getGlassPane();
@@ -74,8 +69,8 @@ final class SpinnerLoader extends JComponent {
         l.setVisible(true);
         if (startAlpha >= 1f) {
             // nothing of the window may show before the cover does
-            frame.setBackground(dark ? UiTheme.BG : IVORY);
-            frame.getRootPane().setBackground(dark ? UiTheme.BG : IVORY);
+            frame.setBackground(IVORY);
+            frame.getRootPane().setBackground(IVORY);
         }
         l.ticker.start();
         if (startAlpha < 1f) l.fadeTo(1f, shown);
@@ -128,17 +123,17 @@ final class SpinnerLoader extends JComponent {
         g.setComposite(java.awt.AlphaComposite.getInstance(java.awt.AlphaComposite.SRC_OVER, Math.min(1f, alpha)));
 
         int w = getWidth(), h = getHeight();
-        g.setColor(mix(IVORY, UiTheme.BG, look));
+        g.setColor(IVORY);
         g.fillRect(0, 0, w, h);
 
-        Color ink = mix(GREY, UiTheme.ACCENT, look);
+        Color ink = GREY;
         float d = diameter();
         float stroke = d * 0.10f;
         float x = (w - d) / 2f, y = (h - d) / 2f;
         g.setStroke(new BasicStroke(stroke, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
 
         // faint full ring underneath
-        g.setColor(new Color(ink.getRed(), ink.getGreen(), ink.getBlue(), Math.round(45 + 5 * look)));
+        g.setColor(new Color(ink.getRed(), ink.getGreen(), ink.getBlue(), 45));
         g.draw(new Arc2D.Float(x, y, d, d, 0, 360, Arc2D.OPEN));
 
         // The moving arc. The whole thing turns at a steady speed; on top of that its
@@ -171,60 +166,12 @@ final class SpinnerLoader extends JComponent {
         return new java.awt.Rectangle((getWidth() - d) / 2, (getHeight() - d) / 2, d, d);
     }
 
-    private static Color mix(Color a, Color b, float t) {
-        t = Math.max(0f, Math.min(1f, t));
-        return new Color(Math.round(a.getRed() + (b.getRed() - a.getRed()) * t),
-                Math.round(a.getGreen() + (b.getGreen() - a.getGreen()) * t),
-                Math.round(a.getBlue() + (b.getBlue() - a.getBlue()) * t));
-    }
-
-    /** Crossfades the cover (background and spinner) to the other look, then runs {@code done}. */
-    private void lookTo(float target, Runnable done) {
-        if (fader != null) fader.stop();
-        float from = look;
-        long start = System.nanoTime();
-        fader = new Timer(15, e -> {
-            float t = Math.min(1f, (System.nanoTime() - start) / 1e6f / LOOK_MS);
-            float eased = t * t * (3f - 2f * t);
-            look = from + (target - from) * eased;
-            repaint();
-            if (t >= 1f) {
-                ((Timer) e.getSource()).stop();
-                if (done != null) done.run();
-            }
-        });
-        fader.start();
-    }
-
-    private static final int LOOK_MS = 420;
-
     /** Smooth start, smooth stop. */
     private static double ease(double t) {
         return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
     }
 
-    // ── switching theme ─────────────────────────────────────────────────────
-
-    /**
-     * The live Light / Dark switch, all crossfades: the app fades into a loading cover in
-     * the look it's in now, the cover (and its spinner) fades into the other look, the
-     * switch happens underneath, and the cover fades away onto the app in its new look.
-     */
-    static void coverWhileSwitching(JFrame frame, boolean fromDark, boolean toDark, Runnable work) {
-        final SpinnerLoader[] l = new SpinnerLoader[1];
-        l[0] = install(frame, fromDark, 0f, () -> {
-            Timer settle = new Timer(220, e0 -> l[0].lookTo(toDark ? 1f : 0f, () -> {
-                if (work != null) {
-                    try { work.run(); } catch (RuntimeException ignored) { }
-                }
-                Timer hold = new Timer(380, e -> l[0].hide(null));
-                hold.setRepeats(false);
-                hold.start();
-            }));
-            settle.setRepeats(false);
-            settle.start();
-        });
-    }
+    // ── restarting ──────────────────────────────────────────────────────────
 
     /**
      * Starts the app again so a change to its files or settings is picked up everywhere:
@@ -234,7 +181,7 @@ final class SpinnerLoader extends JComponent {
      */
     static void restart(JFrame frame, String section, Runnable onFail) {
         SpinnerLoader l = frame.getGlassPane() instanceof SpinnerLoader && frame.getGlassPane().isVisible()
-                ? (SpinnerLoader) frame.getGlassPane() : install(frame, UiTheme.DARK, 0f, null);
+                ? (SpinnerLoader) frame.getGlassPane() : install(frame, 0f, null);
         Runnable go = () -> {
             File handoff;
             Process child;
@@ -242,9 +189,9 @@ final class SpinnerLoader extends JComponent {
                 handoff = File.createTempFile("scaccomatto-restart", ".ready");
                 handoff.delete();
                 Map<String, String> env = new HashMap<>();
-                env.put(ENV_RESUME, "settings:" + (UiTheme.DARK ? "dark" : "light") + ":" + section);
+                env.put(ENV_RESUME, "settings:" + section);
                 env.put(ENV_HANDOFF, handoff.getAbsolutePath());
-                child = UiTheme.startNewCopy(env);
+                child = startNewCopy(env);
             } catch (Exception e) {
                 child = null;
                 handoff = null;
@@ -279,68 +226,22 @@ final class SpinnerLoader extends JComponent {
         String r = System.getenv(ENV_RESUME);
         if (r == null) return null;
         String[] parts = r.split(":");
-        return parts.length >= 3 ? parts[2] : null;
+        return parts.length >= 2 ? parts[1] : null;
     }
 
     private static final String ENV_RESUME = "SCACCOMATTO_RESUME";
     private static final String ENV_HANDOFF = "SCACCOMATTO_HANDOFF";
 
     /**
-     * Theme switch: cover the window in the new theme's colours, start a fresh copy of
-     * the app, and close this one once the new copy is up and showing Settings.
-     * {@code onFail} runs (after the cover fades away) if the new copy couldn't start.
-     */
-    static void switchTheme(JFrame frame, boolean toDark, Runnable onFail) {
-        SpinnerLoader l = install(frame, toDark, 0f, null);
-        l.fadeTo(1f, () -> {
-            File handoff;
-            Process child;
-            try {
-                handoff = File.createTempFile("scaccomatto-switch", ".ready");
-                handoff.delete();
-                Map<String, String> env = new HashMap<>();
-                env.put(ENV_RESUME, "settings:" + (toDark ? "dark" : "light"));
-                env.put(ENV_HANDOFF, handoff.getAbsolutePath());
-                child = UiTheme.startNewCopy(env);
-            } catch (Exception e) {
-                child = null;
-                handoff = null;
-            }
-            if (child == null) {
-                l.hide(onFail);
-                return;
-            }
-            final File ready = handoff;
-            final Process p = child;
-            // wait (off the UI thread, so the spinner keeps turning) for the new copy
-            Thread waiter = new Thread(() -> {
-                long deadline = System.currentTimeMillis() + 30_000;
-                while (System.currentTimeMillis() < deadline) {
-                    if (ready.exists()) break;
-                    if (!p.isAlive()) {
-                        SwingUtilities.invokeLater(() -> l.hide(onFail));
-                        return;
-                    }
-                    try { Thread.sleep(50); } catch (InterruptedException ignored) { return; }
-                }
-                ready.delete();
-                System.exit(0);
-            }, "theme-switch");
-            waiter.setDaemon(true);
-            waiter.start();
-        });
-    }
-
-    /**
      * Called while the main window is being built. If this copy of the app was started
-     * by a theme switch, it starts fully covered, opens {@code openSettings} behind the
+     * by {@link #restart}, it starts fully covered, opens {@code openSettings} behind the
      * cover, tells the old copy it can close, and then fades the cover away.
      */
-    static void resumeIfSwitched(JFrame frame, Runnable openSettings) {
+    static void resumeAfterRestart(JFrame frame, Runnable openSettings) {
         String resume = System.getenv(ENV_RESUME);
         if (resume == null || !resume.startsWith("settings")) return;
         String handoff = System.getenv(ENV_HANDOFF);
-        SpinnerLoader l = install(frame, UiTheme.DARK, 1f, null);
+        SpinnerLoader l = install(frame, 1f, null);
         Runnable go = () -> SwingUtilities.invokeLater(() -> {
             if (openSettings != null) openSettings.run();
             // give Settings a moment to draw under the cover, then hand over
@@ -364,6 +265,49 @@ final class SpinnerLoader extends JComponent {
                     go.run();
                 }
             });
+        }
+    }
+
+    /**
+     * Starts a fresh copy of the app (same way this one was started) with these extra
+     * environment values, and returns it -- or null if it can't work out how it was
+     * started. This copy keeps running; the caller decides when to close it.
+     */
+    static Process startNewCopy(java.util.Map<String, String> env) {
+        try {
+            java.util.List<String> cmd = new java.util.ArrayList<>();
+            String exe = ProcessHandle.current().info().command().orElse("");
+            String name = new java.io.File(exe).getName().toLowerCase();
+            boolean plainJava = name.equals("java") || name.equals("java.exe") || name.equals("javaw.exe") || exe.isEmpty();
+            if (plainJava) {
+                String main = System.getProperty("sun.java.command", "").trim();
+                if (main.isEmpty()) return null;
+                String bin = System.getProperty("java.home") + java.io.File.separator + "bin" + java.io.File.separator;
+                boolean win = System.getProperty("os.name", "").toLowerCase().contains("win");
+                cmd.add(bin + (win ? "javaw.exe" : "java"));
+                try {
+                    String toolOptions = System.getenv("JAVA_TOOL_OPTIONS");
+                    for (String a : java.lang.management.ManagementFactory.getRuntimeMXBean().getInputArguments()) {
+                        if (toolOptions != null && toolOptions.contains(a)) continue;   // the JVM adds these itself
+                        cmd.add(a);
+                    }
+                } catch (Throwable ignored) {
+                }
+                cmd.add("-cp");
+                cmd.add(System.getProperty("java.class.path", "."));
+                String[] parts = main.split(" ");
+                if (parts[0].toLowerCase().endsWith(".jar")) cmd.add("-jar");
+                java.util.Collections.addAll(cmd, parts);
+            } else {
+                // a packaged launcher (Scaccomatto.exe / .app): it knows how to start itself
+                cmd.add(exe);
+                ProcessHandle.current().info().arguments().ifPresent(a -> java.util.Collections.addAll(cmd, a));
+            }
+            ProcessBuilder pb = new ProcessBuilder(cmd).inheritIO();
+            if (env != null) pb.environment().putAll(env);
+            return pb.start();
+        } catch (Throwable e) {
+            return null;
         }
     }
 }

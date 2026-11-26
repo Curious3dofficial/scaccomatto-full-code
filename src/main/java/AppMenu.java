@@ -334,7 +334,7 @@ final class AppMenu extends JComponent {
         // soft shadow, in a few layers
         for (int i = 6; i >= 1; i--) {
             float grow = i * s(SHADOW) / 6f;
-            g.setColor(new Color(40, 28, 10, UiTheme.DARK ? 26 : 10));
+            g.setColor(new Color(40, 28, 10, 10));
             g.fill(new RoundRectangle2D.Float(c.x - grow * 0.6f, c.y - grow * 0.35f + s(5), c.width + grow * 1.2f,
                     c.height + grow * 1.1f, arc + grow, arc + grow));
         }
@@ -403,7 +403,7 @@ final class AppMenu extends JComponent {
             Color tone = it.danger ? red : gold;
             // hover: a soft tint of the row's colour fades in
             if (hv > 0.01f) {
-                g.setColor(alpha(tone, Math.round((UiTheme.DARK ? 46 : 30) * hv)));
+                g.setColor(alpha(tone, Math.round(30 * hv)));
                 g.fill(new RoundRectangle2D.Float(r.x, r.y + s(3), r.width, r.height - s(6), s(14), s(14)));
             }
             Composite keep = g.getComposite();

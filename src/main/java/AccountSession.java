@@ -1,3 +1,7 @@
+/**
+ * Who is signed in, if anyone. It knows nothing about the screens: the parts of the app
+ * that need to react to signing out register with {@link #onSignOut} (see Edition).
+ */
 public final class AccountSession {
     private static AccountApiClient.Session current;
 
@@ -21,11 +25,17 @@ public final class AccountSession {
                 current.rememberToken());
     }
 
+    /** What runs when the player signs out (the parts of the app that care add themselves). */
+    private static final java.util.List<Runnable> SIGN_OUT_LISTENERS = new java.util.concurrent.CopyOnWriteArrayList<>();
+
+    /** Runs {@code r} whenever the player signs out. */
+    public static void onSignOut(Runnable r) {
+        if (r != null) SIGN_OUT_LISTENERS.add(r);
+    }
+
     public static synchronized void clear() {
         current = null;
-        FirebaseLink.useGuest();   // internet games go back to the anonymous guest
-        Achievements.useProfile(null);   // and achievements back to the guest's
-        FriendsUi.signedOut();           // stop showing as online to friends
+        for (Runnable r : SIGN_OUT_LISTENERS) r.run();
     }
 
     public static synchronized boolean isSignedIn() {

@@ -279,6 +279,8 @@ final class GameDialogs {
         String whiteName = "White", blackName = "Black";
         java.awt.image.BufferedImage whiteAvatar, blackAvatar;   // pictures for the two sides (null = initial)
         boolean canReview;
+        /** A finished game in a mode Game Review doesn't cover: the button shows, greyed out. */
+        boolean reviewLocked;
         boolean canNewGame = true;
         String newGameLabel = "NEW GAME";
         boolean canRematch;
@@ -498,8 +500,10 @@ final class GameDialogs {
         if (r.canNewGame) { labels.add(r.newGameLabel); picks.add(Choice.NEW_GAME); fills.add(null); }
         if (r.canRematch) { labels.add("Rematch"); picks.add(Choice.REMATCH); fills.add(green); }
         if (r.canReview) { labels.add("Game Review"); picks.add(Choice.REVIEW); fills.add(BigPopup.Tone.PRIMARY.color); }
+        else if (r.reviewLocked) { labels.add("Game Review"); picks.add(Choice.REVIEW); fills.add(null); }
         labels.add("Menu"); picks.add(Choice.MENU); fills.add(null);
-        int reviewIdx = picks.indexOf(Choice.REVIEW);
+        int lockedReviewIdx = r.reviewLocked && !r.canReview ? picks.indexOf(Choice.REVIEW) : -1;
+        int reviewIdx = lockedReviewIdx >= 0 ? -1 : picks.indexOf(Choice.REVIEW);
         int rematchIdx = picks.indexOf(Choice.REMATCH);
         int primary = reviewIdx >= 0 ? reviewIdx : 0;
 
@@ -515,7 +519,10 @@ final class GameDialogs {
             }
             return false;
         };
-        o.onOpen = h -> { if (onOpen != null) onOpen.accept(new ResultWindow(rating, h, rematchIdx)); };
+        o.onOpen = h -> {
+            if (lockedReviewIdx >= 0) h.setEnabled(lockedReviewIdx, false);   // greyed: classic chess only
+            if (onOpen != null) onOpen.accept(new ResultWindow(rating, h, rematchIdx));
+        };
         // no badge: the players' pictures are the picture here
         int pick = BigPopup.show(anchor, resultTone(r), BigPopup.Icon.NONE, r.title, r.detail, extra,
                 labels.toArray(new String[0]), primary, -1, o);

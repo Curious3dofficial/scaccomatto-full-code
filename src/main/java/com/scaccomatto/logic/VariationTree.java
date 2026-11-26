@@ -1,3 +1,5 @@
+package com.scaccomatto.logic;
+
 import java.util.ArrayList;
 import java.util.List;
 
@@ -36,7 +38,7 @@ public final class VariationTree {
         /** Continuations from here. The first is the main line. */
         public final List<Node> children = new ArrayList<>();
 
-        Node(Node parent, String san, String fen) {
+        public Node(Node parent, String san, String fen) {
             this.parent = parent;
             this.san = san;
             this.fen = fen;

@@ -36,6 +36,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.BiConsumer;
 import java.util.function.Function;
+import com.scaccomatto.logic.ChessBot;
 
 /**
  * Bot Battle: pick a bot for White and one for Black, then watch them play.
@@ -127,7 +128,8 @@ final class SpectateScreen extends JComponent {
                 if (!javax.swing.SwingUtilities.isLeftMouseButton(e)) return;
                 Hit h = hitAt(e.getPoint());
                 if (h != null && h.action != null) {
-                    SoundManager.playExtraSound("tap.wav");
+                    // the back arrow makes no click: the screen lifting away has its own sound
+                    if (!"back".equals(h.id)) SoundManager.playExtraSound("tap.wav");
                     h.action.run();
                 }
             }
@@ -137,7 +139,6 @@ final class SpectateScreen extends JComponent {
 
         bindKey(KeyEvent.VK_ESCAPE, "back", onBack);
         bindKey(KeyEvent.VK_ENTER, "start", this::start);
-        UiTheme.onChange(this::repaint);
     }
 
     private void bindKey(int key, String name, Runnable r) {
@@ -316,7 +317,7 @@ final class SpectateScreen extends JComponent {
     private static Color accentDeep() { return UiTheme.c(184, 130, 32); }
     private static Color accentSoft() { return UiTheme.c(250, 236, 205); }
     /** Accent-coloured text: deep gold on light, bright purple on dark (readable on both). */
-    private static Color accentText() { return UiTheme.pick(new Color(184, 130, 32), UiTheme.ACCENT_HI); }
+    private static Color accentText() { return new Color(184, 130, 32); }
 
     private static Color alpha(Color c, int a) { return new Color(c.getRed(), c.getGreen(), c.getBlue(), Math.max(0, Math.min(255, a))); }
 
@@ -343,6 +344,12 @@ final class SpectateScreen extends JComponent {
         hits.clear();
         warmUp();
         paintBackdrop(g, w, h);
+        {   // the menu picture, still and softly blurred, over the whole window
+            Graphics2D sg = (Graphics2D) g.create();
+            sg.setTransform(keep);
+            MenuBackdrop.paintStill(this, sg);
+            sg.dispose();
+        }
         paintHeader(g);
         ChessBot wb = bots[whiteIdx], bb = bots[blackIdx];
         paintFighter(g, true, wb, 150, 190);
@@ -370,11 +377,11 @@ final class SpectateScreen extends JComponent {
     private java.awt.image.BufferedImage cardImage(boolean white, ChessBot bot) {
         int side = white ? 0 : 1;
         float[] pl = cardPlace[side];
-        String key = side + "|" + bot.getName() + "|" + pl[2] + "|" + pl[3] + "," + pl[4] + "|" + UiTheme.VERSION + "|" + UiTheme.DARK;
+        String key = side + "|" + bot.getName() + "|" + pl[2] + "|" + pl[3] + "," + pl[4];
         java.awt.image.BufferedImage img = cardCache.get(key);
         if (img != null) return img;
         // a different size / theme: the old pictures are no use any more
-        String tail = "|" + pl[2] + "|" + pl[3] + "," + pl[4] + "|" + UiTheme.VERSION + "|" + UiTheme.DARK;
+        String tail = "|" + pl[2] + "|" + pl[3] + "," + pl[4];
         cardCache.keySet().removeIf(k -> k.startsWith(side + "|") && !k.endsWith(tail));
         float w = 530, bw = w + CARD_MARGIN * 2 + 2, bh = 648 + CARD_MARGIN * 2 + 2;
         double px = pl[2];
@@ -421,7 +428,7 @@ final class SpectateScreen extends JComponent {
         float[] o = snap(g, -offX / scale, -offY / scale);
         float bw = w / scale + 2, bh = h / scale + 2;
         int iw = (int) Math.ceil(bw * px), ih = (int) Math.ceil(bh * px);
-        String key = w + "x" + h + "|" + px + "|" + o[0] + "," + o[1] + "|" + UiTheme.VERSION + "|" + UiTheme.DARK;
+        String key = w + "x" + h + "|" + px + "|" + o[0] + "," + o[1];
         if (!key.equals(backdropKey) || backdropImg == null) {
             backdropImg = new java.awt.image.BufferedImage(Math.max(1, iw), Math.max(1, ih), java.awt.image.BufferedImage.TYPE_INT_RGB);
             Graphics2D c = cacheGraphics(backdropImg, g);
@@ -438,8 +445,8 @@ final class SpectateScreen extends JComponent {
 
     /** Soft light from the White corner, soft shade on the Black one: the two corners of a ring. */
     private void paintArena(Graphics2D g) {
-        Color glowLight = UiTheme.pick(new Color(255, 255, 255, 150), new Color(255, 255, 255, 14));
-        Color shade = UiTheme.pick(new Color(60, 44, 20, 22), new Color(0, 0, 0, 60));
+        Color glowLight = new Color(255, 255, 255, 150);
+        Color shade = new Color(60, 44, 20, 22);
         g.setPaint(new RadialGradientPaint(new Point2D.Float(415, 520), 640f, new float[]{0f, 1f},
                 new Color[]{glowLight, alpha(glowLight, 0)}));
         g.fillRect(-600, -400, 1700, 1900);
@@ -563,8 +570,7 @@ final class SpectateScreen extends JComponent {
         // side colour strip along the top edge
         Shape oldClip = g.getClip();
         g.clip(new RoundRectangle2D.Float(x, y, w, h, 34, 34));
-        g.setColor(white ? UiTheme.pick(new Color(0xEF, 0xEA, 0xDF), new Color(0x3A, 0x35, 0x45))
-                : UiTheme.pick(new Color(0x2B, 0x27, 0x22), new Color(0x0F, 0x0E, 0x13)));
+        g.setColor(white ? new Color(0xEF, 0xEA, 0xDF) : new Color(0x2B, 0x27, 0x22));
         g.fillRect((int) x, (int) y, (int) w, 8);
         g.setClip(oldClip);
 
@@ -590,7 +596,7 @@ final class SpectateScreen extends JComponent {
         float pcy = y + 222, pr = 112;
         Color glowC = accent();
         g.setPaint(new RadialGradientPaint(new Point2D.Float(cx, pcy), pr * 1.75f, new float[]{0f, 0.55f, 1f},
-                new Color[]{alpha(glowC, UiTheme.DARK ? 90 : 70), alpha(glowC, UiTheme.DARK ? 30 : 22), alpha(glowC, 0)}));
+                new Color[]{alpha(glowC, 70), alpha(glowC, 22), alpha(glowC, 0)}));
         g.fill(new Ellipse2D.Float(cx - pr * 1.75f, pcy - pr * 1.75f, pr * 3.5f, pr * 3.5f));
         // name
         g.setFont(MainMenu.variantDisplayFont(46f));
@@ -607,7 +613,7 @@ final class SpectateScreen extends JComponent {
         float rowW = starsW + 16 + pillW;
         float rx = cx - rowW / 2, ry = y + 436;
         // the same stars as the Achievements screen
-        for (int i = 0; i < 5; i++) Achievements.paintStar(g, rx + 11 + i * 26, ry + pillH / 2, 24f, i < stars);
+        for (int i = 0; i < 5; i++) Edition.paintStar(g, rx + 11 + i * 26, ry + pillH / 2, 24f, i < stars);
         float px = rx + starsW + 16;
         g.setColor(accentSoft());
         g.fill(new RoundRectangle2D.Float(px, ry, pillW, pillH, pillH, pillH));
@@ -670,7 +676,7 @@ final class SpectateScreen extends JComponent {
         shadowCircle(g, cx, vy + 5, vr + 2);
         g.setPaint(new GradientPaint(cx, vy - vr, UiTheme.c(226, 176, 72), cx, vy + vr, UiTheme.c(150, 96, 26)));
         g.fill(new Ellipse2D.Float(cx - vr, vy - vr, vr * 2, vr * 2));
-        g.setColor(UiTheme.pick(new Color(255, 236, 190), UiTheme.ACCENT_HI));
+        g.setColor(new Color(255, 236, 190));
         g.setStroke(new BasicStroke(3f));
         g.draw(new Ellipse2D.Float(cx - vr + 6, vy - vr + 6, vr * 2 - 12, vr * 2 - 12));
         g.setFont(MainMenu.variantDisplayFont(50f));
@@ -715,9 +721,9 @@ final class SpectateScreen extends JComponent {
         drawCentred(g, verdict, cx, py + 60);
         // win-chance bar, White's share from the left
         float bx = x + 40, bw = w - 80, by = py + 78, bh = 10;
-        g.setColor(UiTheme.pick(new Color(0x2B, 0x27, 0x22), new Color(0x0F, 0x0E, 0x13)));
+        g.setColor(new Color(0x2B, 0x27, 0x22));
         g.fill(new RoundRectangle2D.Float(bx, by, bw, bh, bh, bh));
-        g.setColor(UiTheme.pick(new Color(0xEF, 0xEA, 0xDF), new Color(0xED, 0xE8, 0xF2)));
+        g.setColor(new Color(0xEF, 0xEA, 0xDF));
         Shape clip = g.getClip();
         g.clip(new RoundRectangle2D.Float(bx, by, bw, bh, bh, bh));
         g.fill(new Rectangle((int) bx, (int) by, (int) (bw * expectWhite), (int) bh));
@@ -866,7 +872,7 @@ final class SpectateScreen extends JComponent {
 
     private java.awt.image.BufferedImage disc(ChessBot bot, boolean white, float pr) {
         int px = Math.max(8, Math.round((pr + 9) * 2 * scale));
-        String key = bot.getName() + "|" + white + "|" + px + "|" + UiTheme.VERSION;
+        String key = bot.getName() + "|" + white + "|" + px;
         return discs.computeIfAbsent(key, k -> {
             java.awt.image.BufferedImage out = new java.awt.image.BufferedImage(px, px, java.awt.image.BufferedImage.TYPE_INT_ARGB);
             Graphics2D g = out.createGraphics();

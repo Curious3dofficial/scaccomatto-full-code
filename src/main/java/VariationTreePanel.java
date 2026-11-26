@@ -11,6 +11,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import com.scaccomatto.logic.VariationTree;
+import com.scaccomatto.logic.Review;
 
 /**
  * Draws a {@link VariationTree} the way an analysis board does.

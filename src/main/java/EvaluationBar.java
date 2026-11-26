@@ -58,6 +58,7 @@ public class EvaluationBar extends JPanel {
     public void setEvaluation(int centipawns) {
         this.evaluation = centipawns;
         isMate = false;
+        resultText = null;
 
         // A sigmoid, not a straight line. Mapping centipawns linearly onto the bar means
         // a whole extra pawn nudges it by a twentieth of its height, while the difference
@@ -69,7 +70,20 @@ public class EvaluationBar extends JPanel {
         glide();
     }
 
+    /** The game is over on this position: the bar fills to the winner and reads 1-0, 0-1 or ½-½. */
+    public void setGameResult(String label, Boolean whiteWon) {
+        isMate = false;
+        resultText = label;
+        evaluation = whiteWon == null ? 0 : whiteWon ? 10000 : -10000;
+        targetPct = whiteWon == null ? 0.5 : whiteWon ? 1.0 : 0.0;
+        glide();
+    }
+
+    /** Set while the position on the board is a finished game (see setGameResult). */
+    private String resultText;
+
     public void setMate(int mateInMoves, boolean whiteIsMating) {
+        resultText = null;
         this.isMate      = true;
         this.mateIn      = mateInMoves;
         targetPct  = whiteIsMating ? 0.95 : 0.05;
@@ -220,7 +234,9 @@ public class EvaluationBar extends JPanel {
 
         // label
         String label;
-        if (isMate) {
+        if (resultText != null) {
+            label = resultText;
+        } else if (isMate) {
             label = "M" + mateIn;
         } else if (evaluation >= 10000) {
             label = "1-0";
@@ -259,6 +275,7 @@ public class EvaluationBar extends JPanel {
     }
 
     private String labelText() {
+        if (resultText != null) return resultText;
         if (isMate) return "M" + mateIn;
         double ev = Math.abs(shownEval) > 2000 ? evaluation : shownEval;   // don't count through a mate score
         if (ev >= 10000) return "1-0";

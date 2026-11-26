@@ -8,6 +8,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.prefs.Preferences;
+import com.scaccomatto.logic.Review;
 
 /**
  * Every achievement in the app, what it takes to unlock it, and the player's progress.

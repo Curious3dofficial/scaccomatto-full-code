@@ -68,7 +68,6 @@ final class LoadingScreen {
     private static int cacheW = -1;
     private static int cacheH = -1;
     private static String cacheTip;
-    private static int cacheTheme = -1;
     // Where the moving parts go (design coords), filled in by buildStatic().
     private static float barX, barY;           // outer bar top-left (border box)
     private static final float BAR_W = 628f;   // 620 + 2*4 border
@@ -91,7 +90,7 @@ final class LoadingScreen {
     static void paint(Graphics2D g0, int w, int h, long elapsedMs, String tip,
             long completeFromMs, float completeT) {
         if (w <= 0 || h <= 0) return;
-        if (cache == null || cacheW != w || cacheH != h || !String.valueOf(tip).equals(cacheTip) || cacheTheme != UiTheme.VERSION) {
+        if (cache == null || cacheW != w || cacheH != h || !String.valueOf(tip).equals(cacheTip)) {
             buildStatic(w, h, tip);
         }
         g0.drawImage(cache, 0, 0, null);
@@ -167,7 +166,7 @@ final class LoadingScreen {
         g.fill(new RoundRectangle2D.Float(tileX, tileY + 10f, tile, tile, 72f, 72f));
         g.setColor(UiTheme.c(Color.WHITE));
         g.fill(new RoundRectangle2D.Float(tileX, tileY, tile, tile, 72f, 72f));
-        g.setColor(UiTheme.pick(INK, UiTheme.ACCENT));
+        g.setColor(INK);
         g.setStroke(new BasicStroke(5f));
         g.draw(new RoundRectangle2D.Float(tileX + 2.5f, tileY + 2.5f, tile - 5f, tile - 5f, 67f, 67f));
         Graphics2D gm = (Graphics2D) g.create();
@@ -191,7 +190,7 @@ final class LoadingScreen {
         barY = top + rowH + 56f;
         g.setColor(UiTheme.c(20, 20, 19, 20));
         g.fill(new RoundRectangle2D.Float(barX, barY + 6f, BAR_W, BAR_H, 32f, 32f));
-        g.setColor(UiTheme.pick(INK, UiTheme.c(0x2E, 0x2A, 0x36)));
+        g.setColor(INK);
         g.fill(new RoundRectangle2D.Float(barX, barY, BAR_W, BAR_H, 32f, 32f));
         g.setColor(BAR_INNER);
         g.fill(innerBar());
@@ -223,7 +222,7 @@ final class LoadingScreen {
         g.fill(new RoundRectangle2D.Float(cardX, cardY + 8f, cardW, cardH, 44f, 44f));
         g.setColor(UiTheme.c(Color.WHITE));
         g.fill(new RoundRectangle2D.Float(cardX, cardY, cardW, cardH, 44f, 44f));
-        g.setColor(UiTheme.pick(INK, UiTheme.BORDER));
+        g.setColor(INK);
         g.setStroke(new BasicStroke(3f));
         g.draw(new RoundRectangle2D.Float(cardX + 1.5f, cardY + 1.5f, cardW - 3f, cardH - 3f, 41f, 41f));
         float rowMid = cardY + cardH / 2f;
@@ -241,7 +240,6 @@ final class LoadingScreen {
 
         g.dispose();
         cache = img;
-        cacheTheme = UiTheme.VERSION;
         cacheW = w;
         cacheH = h;
         cacheTip = String.valueOf(tip);

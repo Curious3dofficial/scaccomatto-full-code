@@ -1,15 +1,16 @@
 /**
  * The app's version, in one place. Shown on the loading screen and in Settings > About,
- * and compared with the newest version the account server knows about.
+ * and compared with the newest version out (the full version asks the account server, the
+ * free one reads the game's public Firebase note).
  *
  * <p>Bump this for every release you hand out (1.0.0 -> 1.0.1 for fixes, 1.1.0 for new
- * features) here AND in pom.xml. Once the new download is up, set meta/latest in the Firebase
+ * features) here AND in pom.xml. Once the new download is up, set meta/latest (meta/latestFree for the free version) in the Firebase
  * database to the same number so older copies show the "new version" note.
  */
 final class AppVersion {
     private AppVersion() { }
 
-    static final String CURRENT = "1.2.0";
+    static final String CURRENT = "1.2.1";
 
     /** Whether {@code other} ("1.2.3") is a later version than this one. Junk counts as not newer. */
     static boolean isNewer(String other) {

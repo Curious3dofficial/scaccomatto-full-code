@@ -61,12 +61,10 @@ final class BigPopup {
     private static boolean pendingLight;
 
     /**
-     * Light popups over the app's light screens in light mode; dark over the game and the
-     * analysis board (always dark), and everywhere in dark mode.
+     * Light popups over the app's light screens; dark over the game and the analysis board.
      */
     private static boolean lightFor(Window owner) {
         try {
-            if (UiTheme.DARK) return false;
             if (owner instanceof MainMenu) return !((MainMenu) owner).gameOnScreen();
             return false;
         } catch (RuntimeException e) {
@@ -368,6 +366,12 @@ final class BigPopup {
             Rectangle screen = frame.getGraphicsConfiguration() != null
                     ? frame.getGraphicsConfiguration().getBounds() : new Rectangle(0, 0, layers.getWidth(), layers.getHeight());
             Dimension size = fixedSize != null ? fixedSize : cardSize(screen, layers.getWidth(), layers.getHeight());
+            // a plain popup is only as tall as what's in it (no big empty band)
+            // (and may grow past 16:9 when what's in it needs the room, up to most of the window)
+            if (fixedSize == null && card instanceof Card) {
+                int roomH = Math.max(size.height, Math.round(layers.getHeight() * 0.92f));
+                size = new Dimension(size.width, ((Card) card).fittedHeight(size.width, size.height, roomH));
+            }
             card.setSize(size);
             setBounds(0, 0, layers.getWidth(), layers.getHeight());
             layers.add(this, Integer.valueOf(JLayeredPane.POPUP_LAYER.intValue() + 60 + ALL.size()));
@@ -395,7 +399,10 @@ final class BigPopup {
             makeShadow();
             lastOpenNanos = System.nanoTime();
             if (host == null || !Boolean.TRUE.equals(host.root.getClientProperty(PopupSound.SILENT))) {
-                SoundManager.playExtraSound("popup.wav");
+                // the popup sound comes half a second after it opens (if it's still open then)
+                Timer chime = new Timer(500, e -> { if (!closing && !finished) SoundManager.playExtraSound("popup.wav"); });
+                chime.setRepeats(false);
+                chime.start();
             }
             // open: grow from 94% and fade in
             shot = snapshot();
@@ -532,7 +539,16 @@ final class BigPopup {
             Window srcWin = src instanceof Window ? (Window) src : src == null ? null : SwingUtilities.getWindowAncestor(src);
             if (srcWin != w) return false;                         // another window's keys are its own
             if (host != null) {
-                // a dialog in here: its own keys (Esc, Enter, typing) work as they always did
+                // Esc closes a panel in here (Import PGN and the rest): its own Esc binding
+                // never fires once it's drawn inside the app window. Not the promotion picker,
+                // which sits in place and needs an answer.
+                if (e.getID() == KeyEvent.KEY_PRESSED && e.getKeyCode() == KeyEvent.VK_ESCAPE
+                        && !closing && !host.dialog.inPlace) {
+                    SoundManager.playExtraSound(SoundManager.BACK);
+                    host.dialog.dispose();
+                    return true;
+                }
+                // a dialog in here: its own keys (Enter, typing) work as they always did
                 if (src != null && SwingUtilities.isDescendingFrom(src, card)) return false;
                 if (e.getID() == KeyEvent.KEY_PRESSED && !closing && !animating) host.focusFirst();
                 return true;
@@ -926,7 +942,8 @@ final class BigPopup {
         void press(int idx) {
             if (closingSoon) return;
             if (idx >= 0 && idx < buttons.size() && buttons.get(idx).locked) return;   // (Enter on a locked one)
-            SoundManager.playExtraSound("tap.wav");
+            String label = idx >= 0 && idx < buttons.size() ? buttons.get(idx).label : "";
+            SoundManager.playExtraSound(SoundManager.clickFor(label));          // Cancel sounds like Back
             if (options != null && options.keepOpen != null && options.keepOpen.test(idx)) return;
             choice[0] = idx;
             // the click sound gets going first: starting the close animation in the same
@@ -945,6 +962,28 @@ final class BigPopup {
         }
 
         private float u() { return getWidth() / 1344f; }
+
+        /**
+         * How tall the card needs to be at width {@code w}: title, message (and extra) and
+         * buttons with comfortable gaps -- never taller than {@code maxH}. The result window
+         * (players' pictures) keeps its full size.
+         */
+        int fittedHeight(int w, int maxH, int roomH) {
+            setSize(w, maxH);
+            if (hero()) return maxH;
+            float u = u();
+            int textW = Math.round(w * 0.78f);
+            text.layoutFor(textW, MESSAGE_SIZE * u);
+            float textH = text.hasText() ? text.contentHeight() : 0;
+            Dimension ep = extra == null ? new Dimension(0, 0) : extra.getPreferredSize();
+            float between = extra != null && text.hasText() ? 26 * u : 0;
+            float gap = 58 * u;
+            badgeScale = 1f;
+            float need = titleBottom() + gap + textH + between + ep.height + gap + 84 * u + buttonH();
+            return Math.min(roomH, Math.max(Math.round(w * 0.32f), Math.round(need)));
+        }
+
+        private static final float MESSAGE_SIZE = 40;
 
         // where things go (all from the card's width)
         /** 1 = full badge; smaller when the content needs the room (0 = no badge). */
@@ -995,13 +1034,13 @@ final class BigPopup {
                 closeX.setBounds(w - m - d, m, d, d);
             }
             for (PopButton b : buttons) {
-                b.setFont(MainMenu.variantDisplayFont(40 * u));
+                b.setFont(MainMenu.variantDisplayFont(44 * u));
                 b.setBounds(Math.round(x), by, Math.round(bw), Math.round(buttonH()));
                 x += bw + gap;
             }
             // message (+ extra): the block sits halfway between the title and the buttons
             int textW = Math.round(w * 0.78f);
-            text.layoutFor(textW, (hero() ? 40 : 34) * u);
+            text.layoutFor(textW, (hero() ? 40 : MESSAGE_SIZE) * u);
             boolean scales = extra != null && Boolean.TRUE.equals(extra.getClientProperty(SCALES));
             Dimension ep = extra == null ? new Dimension(0, 0) : extra.getPreferredSize();
             float es = scales ? u : 1f;
@@ -1030,7 +1069,7 @@ final class BigPopup {
             float avail = Math.max(10, bottom - top);
             if (textH + between + extraH > avail) {
                 // a bit smaller first; still too long: it scrolls
-                text.layoutFor(textW, 28 * u);
+                text.layoutFor(textW, 32 * u);
                 textH = text.contentHeight();
             }
             float textBox = Math.min(textH, Math.max(0, avail - between - extraH));
@@ -1647,11 +1686,10 @@ final class BigPopup {
                     ? frame.getGraphicsConfiguration().getBounds() : new Rectangle(0, 0, layers.getWidth(), layers.getHeight());
             Rectangle v = visible();
             if (dialog.inPlace) return new Dimension(v.width, v.height);
-            Dimension c = BigPopup.cardSize(screen, layers.getWidth(), layers.getHeight());
-            int pad = Math.round(44 * c.width / 1344f);
-            int w = Math.max(c.width, v.width + pad * 2), h = Math.max(c.height, v.height + pad * 2);
-            w = Math.min(w, Math.max(c.width, Math.round(layers.getWidth() * 0.98f)));
-            h = Math.min(h, Math.max(c.height, Math.round(layers.getHeight() * 0.98f)));
+            // the card hugs the panel (it has its own margins): no big empty frame round it
+            int pad = 6;
+            int w = Math.min(v.width + pad * 2, Math.round(layers.getWidth() * 0.98f));
+            int h = Math.min(v.height + pad * 2, Math.round(layers.getHeight() * 0.98f));
             return new Dimension(w, h);
         }
 

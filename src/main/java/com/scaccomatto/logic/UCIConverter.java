@@ -1,3 +1,5 @@
+package com.scaccomatto.logic;
+
 public final class UCIConverter {
 
     private UCIConverter() {

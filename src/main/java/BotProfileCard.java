@@ -22,6 +22,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
+import com.scaccomatto.logic.ChessBot;
 
 /**
  * The bot's profile on the Play Against Bot screen (the card left of the bot list).
@@ -65,7 +66,6 @@ final class BotProfileCard extends JComponent {
             if (portraitBounds.isEmpty()) repaint(); else paintImmediately(portraitBounds);
             if (pop >= 1f) ((Timer) e.getSource()).stop();
         });
-        UiTheme.onChange(this::repaint);
     }
 
     void setBot(ChessBot b) {
@@ -89,7 +89,7 @@ final class BotProfileCard extends JComponent {
     private static Color soft()       { return UiTheme.c(246, 242, 234); }
     private static Color accent()     { return UiTheme.c(214, 160, 52); }
     private static Color accentSoft() { return UiTheme.c(250, 236, 205); }
-    private static Color accentText() { return UiTheme.pick(new Color(184, 130, 32), UiTheme.ACCENT_HI); }
+    private static Color accentText() { return new Color(184, 130, 32); }
 
     private static Color alpha(Color c, int a) {
         return new Color(c.getRed(), c.getGreen(), c.getBlue(), Math.max(0, Math.min(255, a)));
@@ -132,12 +132,12 @@ final class BotProfileCard extends JComponent {
         float bannerH = 150;
         Shape oldClip = g.getClip();
         g.clip(cardShape);
-        g.setPaint(new GradientPaint(0, 0, accentSoft(), 0, bannerH, alpha(accentSoft(), UiTheme.DARK ? 150 : 210)));
+        g.setPaint(new GradientPaint(0, 0, accentSoft(), 0, bannerH, alpha(accentSoft(), 210)));
         g.fillRect(0, 0, (int) DW + 2, (int) bannerH);
         // faint chessboard, fading out towards the bottom of the banner
         float sq = 30;
         for (int row = 0; row * sq < bannerH; row++) {
-            int a = Math.round((UiTheme.DARK ? 26 : 34) * (1f - row * sq / bannerH));
+            int a = Math.round(34 * (1f - row * sq / bannerH));
             if (a <= 0) continue;
             g.setColor(alpha(accent(), a));
             for (int col = row % 2; col * sq < DW; col += 2) {
@@ -147,7 +147,7 @@ final class BotProfileCard extends JComponent {
         // a soft glow behind where the portrait sits
         float cx = DW / 2;
         g.setPaint(new RadialGradientPaint(new Point2D.Float(cx, bannerH), 230f, new float[]{0f, 1f},
-                new Color[]{alpha(accent(), UiTheme.DARK ? 70 : 60), alpha(accent(), 0)}));
+                new Color[]{alpha(accent(), 60), alpha(accent(), 0)}));
         g.fillRect(0, 0, (int) DW + 2, (int) bannerH + 120);
         g.setColor(alpha(line(), 255));
         g.fill(new java.awt.geom.Rectangle2D.Float(0, bannerH, DW, 1.2f));
@@ -207,7 +207,7 @@ final class BotProfileCard extends JComponent {
         // shadow
         for (int i = 0; i < 4; i++) {
             float gr = 4 + i * 4;
-            g.setColor(UiTheme.raw(25, 18, 10, UiTheme.DARK ? 26 - i * 5 : 16 - i * 3));
+            g.setColor(UiTheme.raw(25, 18, 10, 16 - i * 3));
             g.fill(new RoundRectangle2D.Float(x - gr / 2, y + 6 - gr / 4 + i, outer + gr, outer + gr, arc + gr, arc + gr));
         }
         // frame
@@ -222,7 +222,24 @@ final class BotProfileCard extends JComponent {
         g.clip(new RoundRectangle2D.Float(x + f, y + f, inner, inner, iarc, iarc));
         Image img = portrait(bot);
         if (img != null) {
-            g.drawImage(img, Math.round(x + f), Math.round(y + f), Math.round(inner), Math.round(inner), null);
+            // the picture made once at its on-screen size: each animation frame is then a quick
+            // copy (shrinking the full-size picture with the best filter every frame was what
+            // made the pop stutter)
+            AffineTransform t = g.getTransform();
+            int fullPx = Math.max(1, Math.round((size) * k));             // its size when settled
+            java.awt.image.BufferedImage sized = sizedPortrait(bot, img, fullPx);
+            Graphics2D gp = (Graphics2D) g.create();
+            AffineTransform base = new AffineTransform(t);
+            base.scale(1 / k, 1 / k);                                      // back to screen pixels
+            gp.setTransform(base);
+            int px = Math.round((x + f) * k), py = Math.round((y + f) * k), pw = Math.round(inner * k);
+            if (pw == sized.getWidth()) {
+                gp.drawImage(sized, px, py, null);
+            } else {
+                gp.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+                gp.drawImage(sized, px, py, pw, pw, null);
+            }
+            gp.dispose();
         } else {
             g.setColor(soft());
             g.fill(new java.awt.geom.Rectangle2D.Float(x + f, y + f, inner, inner));
@@ -246,7 +263,7 @@ final class BotProfileCard extends JComponent {
         float rowW = starsW + gap + eloW + gap + depthW;
         float x = cx - rowW / 2;
 
-        for (int i = 0; i < 5; i++) Achievements.paintStar(g, x + 12 + i * 27, top + pillH / 2, 25f, i < stars);
+        for (int i = 0; i < 5; i++) Edition.paintStar(g, x + 12 + i * 27, top + pillH / 2, 25f, i < stars);
         x += starsW + gap;
 
         g.setColor(accentSoft());
@@ -351,6 +368,37 @@ final class BotProfileCard extends JComponent {
 
     private static void drawCentred(Graphics2D g, String s, float cx, float baseline) {
         g.drawString(s, cx - g.getFontMetrics().stringWidth(s) / 2f, baseline);
+    }
+
+    private final Map<ChessBot, java.awt.image.BufferedImage> sized = new HashMap<>();
+
+    /** The portrait at {@code px} pixels square, made once (in halves, so it stays sharp). */
+    private java.awt.image.BufferedImage sizedPortrait(ChessBot b, Image img, int px) {
+        java.awt.image.BufferedImage have = sized.get(b);
+        if (have != null && have.getWidth() == px) return have;
+        int w = img.getWidth(null), h = img.getHeight(null);
+        java.awt.image.BufferedImage cur = new java.awt.image.BufferedImage(Math.max(1, w), Math.max(1, h),
+                java.awt.image.BufferedImage.TYPE_INT_ARGB);
+        Graphics2D c = cur.createGraphics();
+        c.drawImage(img, 0, 0, null);
+        c.dispose();
+        while (cur.getWidth() / 2 >= px) {
+            int nw = cur.getWidth() / 2, nh = Math.max(1, cur.getHeight() / 2);
+            java.awt.image.BufferedImage half = new java.awt.image.BufferedImage(nw, nh, java.awt.image.BufferedImage.TYPE_INT_ARGB);
+            Graphics2D hg = half.createGraphics();
+            hg.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+            hg.drawImage(cur, 0, 0, nw, nh, null);
+            hg.dispose();
+            cur = half;
+        }
+        java.awt.image.BufferedImage out = new java.awt.image.BufferedImage(px, px, java.awt.image.BufferedImage.TYPE_INT_ARGB);
+        Graphics2D og = out.createGraphics();
+        og.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC);
+        og.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY);
+        og.drawImage(cur, 0, 0, px, px, null);
+        og.dispose();
+        sized.put(b, out);
+        return out;
     }
 
     private Image portrait(ChessBot b) {

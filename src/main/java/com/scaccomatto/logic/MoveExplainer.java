@@ -1,3 +1,5 @@
+package com.scaccomatto.logic;
+
 import java.util.ArrayList;
 import java.util.List;
 
@@ -11,7 +13,7 @@ import java.util.List;
  * did the move capture. Nothing here searches; the engine already did that. When none of
  * the patterns fit it returns null and the caller falls back to the grade's own text.
  */
-final class MoveExplainer {
+public final class MoveExplainer {
     private MoveExplainer() { }
 
     /**
@@ -20,7 +22,7 @@ final class MoveExplainer {
      * @param best      the engine's choice, UCI, or null
      * @param bestSan   the engine's choice as SAN, for the sentence (may be null)
      */
-    static String explain(String fenBefore, String played, String best, String bestSan,
+    public static String explain(String fenBefore, String played, String best, String bestSan,
                           Review.MoveClass cls) {
         try {
             char[][] before = parse(fenBefore);
@@ -193,7 +195,7 @@ final class MoveExplainer {
     // ── board model ─────────────────────────────────────────────────────────────
 
     /** Rows 0..7 = ranks 8..1, '.' for empty. */
-    static char[][] parse(String fen) {
+    public static char[][] parse(String fen) {
         if (fen == null) return null;
         char[][] b = new char[8][8];
         String[] rows = fen.split(" ")[0].split("/");
@@ -212,7 +214,7 @@ final class MoveExplainer {
         return b;
     }
 
-    static char[][] apply(char[][] src, String uci) {
+    public static char[][] apply(char[][] src, String uci) {
         char[][] b = new char[8][];
         for (int r = 0; r < 8; r++) b[r] = src[r].clone();
         int[] f = sq(uci.substring(0, 2)), t = sq(uci.substring(2, 4));
@@ -234,11 +236,11 @@ final class MoveExplainer {
         return b;
     }
 
-    static boolean attacked(char[][] b, int r, int c, boolean byWhite) {
+    public static boolean attacked(char[][] b, int r, int c, boolean byWhite) {
         return !attackers(b, r, c, byWhite).isEmpty();
     }
 
-    static List<int[]> attackers(char[][] b, int r, int c, boolean byWhite) {
+    public static List<int[]> attackers(char[][] b, int r, int c, boolean byWhite) {
         List<int[]> out = new ArrayList<>();
         for (int rr = 0; rr < 8; rr++) for (int cc = 0; cc < 8; cc++) {
             char p = b[rr][cc];
@@ -251,7 +253,7 @@ final class MoveExplainer {
     }
 
     /** Squares the piece on (r, c) attacks (not necessarily legal moves). */
-    static List<int[]> attacksFrom(char[][] b, int r, int c) {
+    public static List<int[]> attacksFrom(char[][] b, int r, int c) {
         List<int[]> out = new ArrayList<>();
         char p = b[r][c];
         if (p == '.') return out;
@@ -297,17 +299,17 @@ final class MoveExplainer {
         if (r >= 0 && r < 8 && c >= 0 && c < 8) out.add(new int[]{r, c});
     }
 
-    static int[] sq(String s) {
+    public static int[] sq(String s) {
         return new int[]{8 - (s.charAt(1) - '0'), s.charAt(0) - 'a'};
     }
 
-    static String sqName(int r, int c) {
+    public static String sqName(int r, int c) {
         return "" + (char) ('a' + c) + (8 - r);
     }
 
-    static boolean isWhite(char p) { return Character.isUpperCase(p); }
+    public static boolean isWhite(char p) { return Character.isUpperCase(p); }
 
-    static int value(char p) {
+    public static int value(char p) {
         switch (Character.toUpperCase(p)) {
             case 'P': return 1;
             case 'N': case 'B': return 3;
@@ -318,7 +320,7 @@ final class MoveExplainer {
         }
     }
 
-    static String name(char p) {
+    public static String name(char p) {
         switch (Character.toUpperCase(p)) {
             case 'P': return "pawn";
             case 'N': return "knight";

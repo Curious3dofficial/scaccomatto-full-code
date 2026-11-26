@@ -1,3 +1,5 @@
+package com.scaccomatto.logic;
+
 import argus.api.Engine;
 
 import java.io.IOException;

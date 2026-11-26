@@ -474,6 +474,10 @@ final class PlayerCard {
             setFocusPainted(false);
             setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
             setPreferredSize(new Dimension(120, 52));
+            // Cancel sounds like going back
+            if (SoundManager.BACK.equals(SoundManager.clickFor(text))) {
+                addActionListener(e -> SoundManager.playExtraSound(SoundManager.BACK));
+            }
             addMouseListener(new MouseAdapter() {
                 @Override public void mouseEntered(MouseEvent e) { hover = true; repaint(); }
                 @Override public void mouseExited(MouseEvent e) { hover = false; repaint(); }

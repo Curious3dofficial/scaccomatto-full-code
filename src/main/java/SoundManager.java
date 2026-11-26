@@ -265,6 +265,12 @@ public class SoundManager {
 
     private static volatile long lastSlideNanos = Long.MIN_VALUE;
 
+    /** The press sound for a button with this label: Cancel and Back go back, the rest tap. */
+    static String clickFor(String label) {
+        String t = label == null ? "" : label.trim();
+        return t.equalsIgnoreCase("cancel") || t.equalsIgnoreCase("back") ? BACK : TAP;
+    }
+
     /** A screen slides down into view (true) or lifts back up (false). */
     static void playScreenSlide(boolean down) {
         lastSlideNanos = System.nanoTime();
@@ -284,7 +290,8 @@ public class SoundManager {
                 if (PopupSound.newDialogSince(before)) return;
                 if (BigPopup.openedSince(pressedAt)) return;      // a popup inside the window, too
                 // a back press that makes a screen slide away: only the slide's whoosh plays
-                if (BACK.equals(name) && lastSlideNanos - pressedAt >= 0) return;
+                // (no slide yet at all: the start value would wrap round and look like "just now")
+                if (BACK.equals(name) && lastSlideNanos != Long.MIN_VALUE && lastSlideNanos - pressedAt >= 0) return;
                 File f = resolveFileFromExtra(name);
                 if (f != null && soundEnabled) playResolvedFile(name, f);
             });

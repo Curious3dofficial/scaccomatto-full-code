@@ -3,6 +3,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.prefs.Preferences;
+import com.scaccomatto.core.SettingsStore;
+import com.scaccomatto.logic.ChessBot;
 
 /**
  * Every app-wide setting from the Settings screen, in one place.
@@ -20,11 +22,20 @@ final class AppSettings {
     private AppSettings() { }
 
     /** The node every class in this (default) package shares -- the in-game panel's keys live here. */
-    private static final Preferences ROOT = Preferences.userNodeForPackage(AppSettings.class);
-    private static final Preferences NODE = ROOT.node("appSettings");
+    // Where the settings are kept (com.scaccomatto.core.SettingsStore): on the desktop Java's
+    // Preferences, as always; useStore() swaps in another store (tests, Android).
+    private static final Preferences DESKTOP_ROOT = Preferences.userNodeForPackage(AppSettings.class);
+    private static SettingsStore ROOT = PreferencesStore.of(DESKTOP_ROOT);
+    private static SettingsStore NODE = ROOT.node("appSettings");
 
-    /** The app's main settings place (where the in-game panel's settings and the groups live). */
-    static Preferences root() { return ROOT; }
+    /** Keeps the settings in {@code store} from now on (tests, or another platform). */
+    static synchronized void useStore(SettingsStore store) {
+        ROOT = store;
+        NODE = store.node("appSettings");
+    }
+
+    /** The app's main settings place on the desktop (the Preferences the other screens use directly). */
+    static Preferences root() { return DESKTOP_ROOT; }
 
     private static final List<Runnable> LISTENERS = new ArrayList<>();
 
@@ -63,7 +74,10 @@ final class AppSettings {
     // ── Piece set ────────────────────────────────────────────────────────────
 
     /** Settings > Board > Piece set: Classic, Neo or Minimal. */
-    static String pieceSet() { return str("pieceSet", "Classic"); }
+    static String pieceSet() {
+        String s = str("pieceSet", "Classic");
+        return Piece.isLockedSet(s) ? "Classic" : s;          // greyed-out sets aren't available for now
+    }
 
     static void setPieceSet(String set) {
         setStr("pieceSet", set);

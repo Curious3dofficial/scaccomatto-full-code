@@ -115,7 +115,7 @@ final class PlayerEditor {
                     : new java.awt.FileDialog(owner instanceof Frame ? (Frame) owner : null, "Choose a picture", java.awt.FileDialog.LOAD);
             fd.setVisible(true);
             if (fd.getFile() == null) return;
-            java.awt.image.BufferedImage img = AccountPopup.loadAnyImage(new java.io.File(fd.getDirectory(), fd.getFile()));
+            java.awt.image.BufferedImage img = Edition.loadAnyImage(new java.io.File(fd.getDirectory(), fd.getFile()));
             if (img != null) {
                 // let them choose the part of the picture to keep (cancel = keep the old one)
                 java.awt.image.BufferedImage cropped = PhotoCrop.open(window[0] != null ? window[0] : owner, img);
@@ -430,7 +430,7 @@ final class PlayerEditor {
         } catch (Exception ignored) {
         }
         d.setLocationRelativeTo(owner);
-        Runnable removeDim = AccountPopup.dimBehind(owner);
+        Runnable removeDim = Edition.dimBehind(owner);
         d.setVisible(true);
         removeDim.run();
     }

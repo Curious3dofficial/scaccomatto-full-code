@@ -7,12 +7,12 @@ import java.util.prefs.Preferences;
 /**
  * Names and pictures for offline games (vs a friend on this computer, or vs a bot) --
  * kept apart from the Analysis board's players. Names live in Preferences, pictures as
- * small PNGs in ~/.scaccomatto, so they're still there next time.
+ * small PNGs in ~/.scaccomatto (or ~/.scaccomatto-free), so they're still there next time.
  */
 final class LocalPlayers {
     private LocalPlayers() { }
 
-    private static final Preferences PREFS = Preferences.userNodeForPackage(LocalPlayers.class);
+    private static final Preferences PREFS = Edition.localPlayersPrefs();
     private static final File DIR = AppData.dir();
     private static final BufferedImage[] avatars = new BufferedImage[2];
     private static final boolean[] loaded = new boolean[2];

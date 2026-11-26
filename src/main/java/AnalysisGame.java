@@ -7,6 +7,15 @@ import java.util.ArrayList;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import com.scaccomatto.logic.EngineAnalysis;
+import com.scaccomatto.logic.PositionEvaluator;
+import com.scaccomatto.logic.ArgusEngine;
+import com.scaccomatto.logic.OpeningDetector;
+import com.scaccomatto.logic.VariationTree;
+import com.scaccomatto.logic.UCIConverter;
+import com.scaccomatto.logic.Repertoire;
+import com.scaccomatto.logic.Review;
+import com.scaccomatto.logic.MoveExplainer;
 
 public class AnalysisGame extends JFrame {
     private final MainMenu appHost;
@@ -323,6 +332,9 @@ public class AnalysisGame extends JFrame {
     }
 
     private void writeSession(VariationTree.Node at) {
+        // only classic chess is kept for next time: a game in another mode (Atomic, Three-check...)
+        // must not turn up on the Analysis board as if it were a normal game
+        if (!reviewVariantAllowed()) return;
         try {
             String startFen = preReviewTree != null && tree == preReviewTree ? preReviewStartFen
                     : board == null ? null : board.getCustomStartFen();
@@ -621,6 +633,8 @@ public class AnalysisGame extends JFrame {
      * Keyboard navigation, same as the four buttons: Left / Right step one move,
      * Up jumps to the first move, Down to the last. Works in Analysis and in Review.
      */
+    private KeyEventDispatcher arrowDispatcher;
+
     private void installArrowKeys(JComponent target) {
         InputMap im = target.getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW);
         ActionMap am = target.getActionMap();
@@ -634,6 +648,33 @@ public class AnalysisGame extends JFrame {
                 {java.awt.event.KeyEvent.VK_F, "flip", (Runnable) this::flipBoard},
                 {java.awt.event.KeyEvent.VK_DELETE, "deleteBranch", (Runnable) this::deleteBranchOnBoard},
         };
+        // The bindings below lose to anything focused that takes arrow keys itself (the
+        // review screen's scrolling move list, for one), so the arrows go through a key
+        // dispatcher first: whatever has the focus, they step through the moves.
+        if (arrowDispatcher == null) {
+            arrowDispatcher = e -> {
+                if (e.getID() != java.awt.event.KeyEvent.KEY_PRESSED || e.getModifiersEx() != 0) return false;
+                Runnable go;
+                switch (e.getKeyCode()) {
+                    case java.awt.event.KeyEvent.VK_LEFT: go = this::navigateBackAnimated; break;
+                    case java.awt.event.KeyEvent.VK_RIGHT: go = this::navigateForwardAnimated; break;
+                    case java.awt.event.KeyEvent.VK_UP:
+                    case java.awt.event.KeyEvent.VK_HOME: go = this::navigateToStartAnimated; break;
+                    case java.awt.event.KeyEvent.VK_DOWN:
+                    case java.awt.event.KeyEvent.VK_END: go = this::navigateToEndAnimated; break;
+                    default: return false;
+                }
+                if (!target.isShowing() || BigPopup.modalOpen() || activeWindow != null) return false;
+                if (overlayGlass != null && overlayGlass.isVisible()) return false;     // the review is loading
+                Component f = KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
+                if (f instanceof javax.swing.text.JTextComponent) return false;          // typing: its own arrows
+                if (f != null && SwingUtilities.getWindowAncestor(f) != SwingUtilities.getWindowAncestor(target)) return false;
+                if (board == null || board.isAnimatingMove() || editingPosition) return true;
+                go.run();
+                return true;
+            };
+            KeyboardFocusManager.getCurrentKeyboardFocusManager().addKeyEventDispatcher(arrowDispatcher);
+        }
         for (Object[] k : keys) {
             im.put(KeyStroke.getKeyStroke((Integer) k[0], 0), k[1]);
             Runnable r = (Runnable) k[2];
@@ -1374,7 +1415,9 @@ public class AnalysisGame extends JFrame {
         if (historyPanel == null || tree == null) return;
         VariationTree.Node node = nodeOnBoard();
         VariationTree.Node at = node == null ? tree.root() : node;
+        historyPanel.setReviewLocked(!reviewVariantAllowed());
         historyPanel.setNavState(node != null, !at.children.isEmpty(), !tree.isEmpty());
+        refreshReviewTab();
     }
 
     private VariationTree.Node nodeOnBoard() {
@@ -1448,7 +1491,7 @@ public class AnalysisGame extends JFrame {
         if (reviewTabButton == null) return;
         boolean showing = onReviewScreens();
         reviewTabButton.setActive(showing);
-        reviewTabButton.setEnabled(showing || (!editingPosition && reviewMatchesBoard()));
+        reviewTabButton.setEnabled(showing || (!editingPosition && reviewVariantAllowed() && reviewMatchesBoard()));
     }
 
     private void queueReviewTabRefresh() {
@@ -1462,7 +1505,7 @@ public class AnalysisGame extends JFrame {
         stopDrill();
         if (onReviewScreens()) return;
         if (editingPosition) closePositionEditor();
-        if (!reviewMatchesBoard()) { refreshReviewTab(); return; }
+        if (!reviewVariantAllowed() || !reviewMatchesBoard()) { refreshReviewTab(); return; }
         GameLibrary.Record r = lastReview();
         int ply = lastReviewPly;
         openReviewRecord(r, false);
@@ -2892,6 +2935,8 @@ public class AnalysisGame extends JFrame {
                             lastAnalysedFen = fen;
                             board.clearHintArrow();
                             ((EvalPill) evaluationLabel).setEval(score, whiteSide);
+                            // the bar shows the result too, filled to the winner (not the last "M1")
+                            if (evaluationBar != null) evaluationBar.setGameResult(score, mate ? !whiteToMove : null);
                             for (EngineLineRow row : engineRows) row.setGameOver();
                         });
                         continue;
@@ -2981,6 +3026,10 @@ public class AnalysisGame extends JFrame {
 
     // ── shutdown ─────────────────────────────────────────────────────────────
     private void shutdown() {
+        if (arrowDispatcher != null) {
+            KeyboardFocusManager.getCurrentKeyboardFocusManager().removeKeyEventDispatcher(arrowDispatcher);
+            arrowDispatcher = null;
+        }
         if (saveTimer != null) saveTimer.stop();
         saveSessionNow();
         stopSpotReview();
@@ -3615,8 +3664,19 @@ public class AnalysisGame extends JFrame {
         if (activeWindow != null) activeWindow.dispose();
     }
 
+    /** Game Review only knows classic chess: in every other mode its buttons stay greyed out. */
+    private boolean reviewVariantAllowed() {
+        return board != null && !board.isSpellChessMode() && !board.isAtomicMode() && !board.isThreeCheckMode()
+                && !board.isKingOfTheHillMode() && !board.isDuckChessMode() && !board.isChess960()
+                && !board.isFogOfWarEnabled();
+    }
+
     private void runReview() {
         stopDrill();
+        if (!reviewVariantAllowed()) {
+            showNotice("Classic chess only", "Game Review works on classic chess games. This one is a different mode.");
+            return;
+        }
         // this exact game was reviewed already: open that instead of running the engine again
         if (reviewMatchesBoard()) { openCachedReview(); return; }
         List<String> fens = board.getFensBeforeEachMove();
@@ -3785,7 +3845,9 @@ public class AnalysisGame extends JFrame {
                 @Override public void mouseEntered(java.awt.event.MouseEvent e) { hover.set(true); }
                 @Override public void mouseExited(java.awt.event.MouseEvent e) { hover.set(false); }
                 @Override public void mouseClicked(java.awt.event.MouseEvent e) {
-                    SoundManager.playExtraSound("tap.wav");
+                    // picking Classic or Standard always starts the review (loading screen
+                    // and all): that's what the review sound promises
+                    SoundManager.playExtraSound("review.wav");
                     action.run();
                 }
             });

@@ -4,6 +4,7 @@ import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import com.scaccomatto.logic.Review;
 
 /**
  * Every game the player has reviewed, kept on disk in ~/.scaccomatto/library -- one small
@@ -14,7 +15,18 @@ import java.util.List;
 final class GameLibrary {
     private GameLibrary() { }
 
-    private static final File DIR = new File(AppData.dir(), "library");
+    /** Where the library is kept: ~/.scaccomatto/library, unless useFolder() said otherwise. */
+    private static File folder;
+
+    private static synchronized File dir() {
+        if (folder == null) folder = new File(AppData.dir(), "library");
+        return folder;
+    }
+
+    /** Keeps the library in {@code dir} from now on (tests, or another platform). */
+    static synchronized void useFolder(File dir) {
+        folder = dir;
+    }
 
     /** One reviewed game. */
     static final class Record {
@@ -62,7 +74,7 @@ final class GameLibrary {
     static void save(Record r) {
         if (r == null) return;
         try {
-            DIR.mkdirs();
+            dir().mkdirs();
             StringBuilder sb = new StringBuilder();
             sb.append("id=").append(r.id).append('\n');
             sb.append("date=").append(r.date).append('\n');
@@ -85,7 +97,7 @@ final class GameLibrary {
                         .append(m.scoreAfter).append('|').append(m.accuracy).append('|')
                         .append(m.bestMove == null ? "" : m.bestMove).append('|').append(m.winPercentWhite).append('\n');
             }
-            Files.writeString(new File(DIR, r.id + ".review").toPath(), sb.toString(), StandardCharsets.UTF_8);
+            Files.writeString(new File(dir(), r.id + ".review").toPath(), sb.toString(), StandardCharsets.UTF_8);
         } catch (Exception ignored) {
             // the library is a convenience; never break a review over it
         }
@@ -95,7 +107,7 @@ final class GameLibrary {
 
     static void delete(Record r) {
         if (r == null) return;
-        new File(DIR, r.id + ".review").delete();
+        new File(dir(), r.id + ".review").delete();
         picture(r, true).delete();
         picture(r, false).delete();
     }
@@ -103,7 +115,7 @@ final class GameLibrary {
     // ── the players' pictures, kept next to the review ─────────────────────
 
     private static File picture(Record r, boolean white) {
-        return new File(DIR, r.id + (white ? "-white.png" : "-black.png"));
+        return new File(dir(), r.id + (white ? "-white.png" : "-black.png"));
     }
 
     /** Keeps the players' pictures (null = none) and ratings with the review. */
@@ -117,7 +129,7 @@ final class GameLibrary {
             File f = picture(r, i == 0);
             try {
                 if (img == null) f.delete();
-                else { DIR.mkdirs(); javax.imageio.ImageIO.write(img, "png", f); }
+                else { dir().mkdirs(); javax.imageio.ImageIO.write(img, "png", f); }
             } catch (Exception ignored) {
             }
         }
@@ -135,7 +147,7 @@ final class GameLibrary {
     /** All saved reviews, newest first. */
     static List<Record> all() {
         List<Record> out = new ArrayList<>();
-        File[] files = DIR.listFiles((d, n) -> n.endsWith(".review"));
+        File[] files = dir().listFiles((d, n) -> n.endsWith(".review"));
         if (files == null) return out;
         for (File f : files) {
             Record r = read(f);

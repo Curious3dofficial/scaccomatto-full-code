@@ -6,6 +6,7 @@ import java.awt.geom.Path2D;
 import java.util.List;
 import java.util.Map;
 import java.util.function.IntConsumer;
+import com.scaccomatto.logic.Review;
 
 /**
  * The Game Review summary, shown in the side card once a review finishes: both sides'

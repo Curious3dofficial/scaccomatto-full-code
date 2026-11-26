@@ -4,6 +4,9 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import com.scaccomatto.logic.ArgusEngine;
+import com.scaccomatto.logic.OpeningBookData;
+import com.scaccomatto.logic.Repertoire;
 
 /**
  * "What gets played here?" for the analysis board, built from the opening data the app

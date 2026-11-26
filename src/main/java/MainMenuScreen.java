@@ -190,6 +190,7 @@ public class MainMenuScreen extends JPanel {
                     // back from Settings / Achievements: the screen slid away to
                     // reveal this one already in place -- no fade, just be there
                     skipNextFadeIn = false;
+                    MenuBackdrop.introFade(1f);     // e.g. back after a theme switch: the picture is just there
                     setAllButtonsFadeAlpha(1f);
                     headerFadeAlpha = 1f;
                     resetIconButtonHovers();
@@ -305,6 +306,7 @@ public class MainMenuScreen extends JPanel {
 
             double moveT = Math.max(0.0, Math.min(1.0, elapsed / moveDurationSec));
             wordmarkT = easeInOutSine(moveT); // 0 -> 1, eases in and out, no jerk at the start
+            MenuBackdrop.introFade((float) wordmarkT);   // the background fades in as the wordmark rises
 
             SmoothFade.paintNow(this);    // this frame now, not whenever Swing gets round to it
             if (moveT >= 1.0) {
@@ -361,7 +363,7 @@ public class MainMenuScreen extends JPanel {
             float alpha = SmoothFade.inOut(t);   // gentle at both ends
             setAllButtonsFadeAlphaQuiet(alpha);
             if (withHeader) headerFadeAlpha = alpha;
-            MenuBackdrop.introFade(alpha);   // the first time: the picture fades in with the buttons
+            MenuBackdrop.introFade(alpha);   // only if the wordmark's rise was skipped: then it comes with the buttons
             SmoothFade.paintNow(this);
             if (t >= 1.0) {
                 setAllButtonsFadeAlpha(1f);
@@ -479,7 +481,7 @@ public class MainMenuScreen extends JPanel {
 
     private static Image loadImage(String resourcePath) {
         try (InputStream in = MainMenuScreen.class.getResourceAsStream(resourcePath)) {
-            if (in != null) return UiTheme.themedIcon(ImageIO.read(in), resourcePath);
+            if (in != null) return ImageIO.read(in);
         } catch (IOException ignored) {
         }
         return null;
@@ -570,7 +572,6 @@ public class MainMenuScreen extends JPanel {
         int introWmH = (int) (introWmW * (wordmark.getHeight(this) / (double) wordmark.getWidth(this)));
         movingPicture = SmoothFade.scaled(wordmark, introWmW, introWmH, getGraphicsConfiguration(), false);
     }
-    private int bgTheme = -1;
 
     @Override
     protected void paintComponent(Graphics g) {
@@ -589,8 +590,7 @@ public class MainMenuScreen extends JPanel {
         // Background: the same ivory gradient for the whole intro, splash
         // included -- no more gray-to-ivory crossfade here (see class doc
         // comment above). Only the wordmark itself animates now.
-        if (bgPicture == null || bgPicture.getWidth() != w || bgPicture.getHeight() != h || bgTheme != UiTheme.VERSION) {
-            bgTheme = UiTheme.VERSION;
+        if (bgPicture == null || bgPicture.getWidth() != w || bgPicture.getHeight() != h) {
             bgPicture = SmoothFade.gradient(w, h, BG_TOP, BG_BOTTOM, getGraphicsConfiguration());
         }
         g2.drawImage(bgPicture, 0, 0, null);
@@ -737,7 +737,7 @@ public class MainMenuScreen extends JPanel {
             }
 
             // black pill in Light; in Dark an ivory one (the purple clashed with the blue background)
-            g2.setColor(UiTheme.pick(new Color(18, 18, 18), new Color(0xF7, 0xF3, 0xE8)));
+            g2.setColor(new Color(18, 18, 18));
             g2.fill(new RoundRectangle2D.Float(0, 0, w, h, h, h));
 
             Font font = getFont().deriveFont(Math.max(18f, h * 0.40f));
@@ -749,7 +749,7 @@ public class MainMenuScreen extends JPanel {
             int contentW = textW + chevronSpace;
             int textX = (w - contentW) / 2;
             int textY = (h + fm.getAscent() - fm.getDescent()) / 2;
-            g2.setColor(UiTheme.pick(Color.WHITE, new Color(18, 18, 18)));   // the chevron below too
+            g2.setColor(Color.WHITE);   // the chevron below too
             g2.drawString(text, textX, textY);
 
             int chevX = textX + textW + (int) (h * 0.30);
@@ -777,6 +777,59 @@ public class MainMenuScreen extends JPanel {
         // Real artwork for all three glyphs, in place of the hand-drawn shapes.
         private static final Image SETTINGS_ICON = loadImage("/assets/icons/settings.png");
         private static final Image ACCOUNT_ICON = loadImage("/assets/icons/account.png");
+
+        // ── the account picture, fading in when it arrives ──
+        private static final float AVATAR_FADE_MS = 450f;
+        private java.awt.image.BufferedImage shownAvatar, previousAvatar;
+        private long avatarFadeStart = Long.MIN_VALUE / 4;   // "long ago": nothing fading at first
+        private Timer avatarFadeTimer;
+
+        private void startAvatarFade() {
+            if (avatarFadeTimer != null) avatarFadeTimer.stop();
+            avatarFadeTimer = new Timer(16, e -> {
+                repaint();
+                if ((System.nanoTime() - avatarFadeStart) / 1_000_000f >= AVATAR_FADE_MS) ((Timer) e.getSource()).stop();
+            });
+            avatarFadeTimer.start();
+        }
+
+        /** The account button's inside: the player's picture, or the person icon if there's none. */
+        private void paintAccount(Graphics2D g2, Graphics2D iconG, java.awt.image.BufferedImage avatar,
+                                  int d, int cx0, int cy0, int cx, int cy, int r, float alpha) {
+            if (alpha <= 0.001f) return;
+            Composite base = g2.getComposite();
+            float baseAlpha = base instanceof AlphaComposite ? ((AlphaComposite) base).getAlpha() : 1f;
+            Composite faded = AlphaComposite.getInstance(AlphaComposite.SRC_OVER, Math.max(0f, Math.min(1f, baseAlpha * alpha)));
+            if (avatar != null) {
+                // The user's own picture fills the circle (inside a
+                // thin white ring), growing on hover like the icon.
+                int inset = Math.max(3, Math.round(d * 0.045f));
+                Ellipse2D.Float photo = new Ellipse2D.Float(cx0 + inset, cy0 + inset,
+                        d - inset * 2, d - inset * 2);
+                Graphics2D pg = (Graphics2D) g2.create();
+                pg.setComposite(faded);
+                pg.clip(photo);
+                pg.setRenderingHint(RenderingHints.KEY_INTERPOLATION,
+                        RenderingHints.VALUE_INTERPOLATION_BICUBIC);
+                pg.translate(cx, cy);
+                pg.scale(iconScale, iconScale);
+                pg.translate(-cx, -cy);
+                pg.drawImage(avatar, cx0 + inset, cy0 + inset, d - inset * 2, d - inset * 2, null);
+                pg.dispose();
+            } else {
+                Graphics2D ig = (Graphics2D) iconG.create();
+                ig.setComposite(faded);
+                if (ACCOUNT_ICON != null) {
+                    int iconD = (int) (d * 0.52);
+                    ig.drawImage(ACCOUNT_ICON, cx - iconD / 2, cy - iconD / 2, iconD, iconD, this);
+                } else {
+                    float headR = r * 0.55f;
+                    ig.draw(new Ellipse2D.Float(cx - headR / 2f, cy - r * 0.95f, headR, headR));
+                    ig.draw(new Arc2D.Float(cx - r, cy - r * 0.1f, r * 2f, r * 1.6f, 25, 130, Arc2D.OPEN));
+                }
+                ig.dispose();
+            }
+        }
         private static final Image QUIT_ICON = loadImage("/assets/icons/power.png");
         private static final Image TROPHY_ICON = loadImage("/assets/icons/trophy.png");
 
@@ -946,30 +999,19 @@ public class MainMenuScreen extends JPanel {
 
             switch (kind) {
                 case ACCOUNT -> {
+                    // A picture that just arrived (or changed) fades in over what was there
+                    // before (the plain person icon, or the old picture) instead of popping in.
                     java.awt.image.BufferedImage avatar = AccountPopup.currentAvatar();
-                    if (avatar != null) {
-                        // The user's own picture fills the circle (inside a
-                        // thin white ring), growing on hover like the icon.
-                        int inset = Math.max(3, Math.round(d * 0.045f));
-                        Ellipse2D.Float photo = new Ellipse2D.Float(cx0 + inset, cy0 + inset,
-                                d - inset * 2, d - inset * 2);
-                        Graphics2D pg = (Graphics2D) g2.create();
-                        pg.clip(photo);
-                        pg.setRenderingHint(RenderingHints.KEY_INTERPOLATION,
-                                RenderingHints.VALUE_INTERPOLATION_BICUBIC);
-                        pg.translate(cx, cy);
-                        pg.scale(iconScale, iconScale);
-                        pg.translate(-cx, -cy);
-                        pg.drawImage(avatar, cx0 + inset, cy0 + inset, d - inset * 2, d - inset * 2, null);
-                        pg.dispose();
-                    } else if (ACCOUNT_ICON != null) {
-                        int iconD = (int) (d * 0.52);
-                        iconG.drawImage(ACCOUNT_ICON, cx - iconD / 2, cy - iconD / 2, iconD, iconD, this);
-                    } else {
-                        float headR = r * 0.55f;
-                        iconG.draw(new Ellipse2D.Float(cx - headR / 2f, cy - r * 0.95f, headR, headR));
-                        iconG.draw(new Arc2D.Float(cx - r, cy - r * 0.1f, r * 2f, r * 1.6f, 25, 130, Arc2D.OPEN));
+                    if (avatar != shownAvatar) {
+                        previousAvatar = shownAvatar;
+                        shownAvatar = avatar;
+                        avatarFadeStart = System.nanoTime();
+                        startAvatarFade();
                     }
+                    float t = Math.min(1f, (System.nanoTime() - avatarFadeStart) / 1_000_000f / AVATAR_FADE_MS);
+                    t = t * t * (3f - 2f * t);
+                    if (t < 1f) paintAccount(g2, iconG, previousAvatar, d, cx0, cy0, cx, cy, r, 1f - t);
+                    paintAccount(g2, iconG, avatar, d, cx0, cy0, cx, cy, r, t);
                 }
                 case SETTINGS -> {
                     if (SETTINGS_ICON != null) {

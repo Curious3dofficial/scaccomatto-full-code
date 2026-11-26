@@ -91,6 +91,7 @@ public class SettingsPanel extends JPanel {
         JScrollPane scroll = AnalysisTheme.scroll(body, null);
         scroll.getVerticalScrollBar().setUnitIncrement(z(28));
         add(scroll, BorderLayout.CENTER);
+        add(buildSearch(), BorderLayout.NORTH);
 
         loadPreferences();
     }
@@ -131,7 +132,7 @@ public class SettingsPanel extends JPanel {
             if (board != null) board.setBoardTheme(themesDropdown.getSelectedItem());
             savePreferences();
         });
-        pieceStyleDropdown = new Choice(Piece.SETS, 0, null);
+        pieceStyleDropdown = new Choice(Piece.SETS, 0, Piece.lockedMask());   // Eyes, Skulls, Prmi greyed out
         pieceStyleDropdown.setSelectedItem(AppSettings.pieceSet());
         pieceStyleDropdown.addActionListener(e -> PieceSetFade.switchTo(pieceStyleDropdown.getSelectedItem(), null));   // crossfades the pieces
         showCoordinatesToggle = new Toggle(true);
@@ -309,9 +310,169 @@ public class SettingsPanel extends JPanel {
         revealItems.add(c);
     }
 
+    // ── search ───────────────────────────────────────────────────────────────
+
+    /** One heading + card, remembered so the search can show or hide it. */
+    private static final class Group {
+        final String title; final Component gap, head; final JPanel card; final Row[] rows;
+        Group(String title, Component gap, Component head, JPanel card, Row[] rows) {
+            this.title = title; this.gap = gap; this.head = head; this.card = card; this.rows = rows;
+        }
+    }
+    private final List<Group> groups = new ArrayList<>();
+    private JTextField searchField;
+    private JLabel noMatch;
+    private String query = "";
+
+    /** The search box above the settings: typing narrows the list to the matching settings. */
+    private JComponent buildSearch() {
+        searchField = new JTextField() {
+            @Override protected void paintComponent(Graphics g) {
+                Graphics2D g2 = AnalysisTheme.smooth(g);
+                int w = getWidth(), h = getHeight();
+                float arc = h;
+                RoundRectangle2D r = new RoundRectangle2D.Float(0.5f, 0.5f, w - 1.5f, h - 1.5f, arc, arc);
+                g2.setColor(GROUP);
+                g2.fill(r);
+                g2.setColor(isFocusOwner() ? AnalysisTheme.accent(this).text : GROUP_EDGE);
+                g2.setStroke(new BasicStroke(isFocusOwner() ? 1.6f : 1.2f));
+                g2.draw(r);
+                // magnifying glass
+                int cx = z(24), cy = h / 2, rr = z(7);
+                g2.setColor(FAINT);
+                g2.setStroke(new BasicStroke(z(2f), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                g2.draw(new java.awt.geom.Ellipse2D.Float(cx - rr, cy - rr - z(1), rr * 2, rr * 2));
+                g2.draw(new java.awt.geom.Line2D.Float(cx + rr * 0.72f, cy + rr * 0.72f - z(1), cx + rr * 1.5f, cy + rr * 1.5f - z(1)));
+                if (getText().isEmpty()) {
+                    g2.setFont(getFont());
+                    g2.setColor(FAINT);
+                    FontMetrics fm = g2.getFontMetrics();
+                    g2.drawString("Search settings", getInsets().left, (h + fm.getAscent() - fm.getDescent()) / 2);
+                } else {
+                    // a small x to clear it
+                    int x0 = w - z(26), s = z(5);
+                    g2.setColor(BODY);
+                    g2.draw(new java.awt.geom.Line2D.Float(x0 - s, cy - s, x0 + s, cy + s));
+                    g2.draw(new java.awt.geom.Line2D.Float(x0 - s, cy + s, x0 + s, cy - s));
+                }
+                g2.dispose();
+                super.paintComponent(g);
+            }
+        };
+        searchField.setOpaque(false);
+        searchField.setFont(AnalysisTheme.medium(f(17f)));
+        searchField.setForeground(TEXT);
+        searchField.setCaretColor(TEXT);
+        searchField.setSelectionColor(new Color(90, 88, 110));
+        searchField.setSelectedTextColor(TEXT);
+        searchField.setBorder(BorderFactory.createEmptyBorder(0, z(42), 0, z(44)));
+        searchField.putClientProperty("typeToSearch", Boolean.TRUE);   // the app's own shortcuts leave it alone
+        // it only takes the keyboard when asked (a click or Ctrl+F), never by itself when the
+        // game opens -- otherwise keys meant for the game (M to mute...) would land in it
+        searchField.setFocusable(false);
+        int fh = z(46);
+        searchField.setPreferredSize(new Dimension(10, fh));
+        searchField.getDocument().addDocumentListener(new javax.swing.event.DocumentListener() {
+            @Override public void insertUpdate(javax.swing.event.DocumentEvent e) { filter(searchField.getText()); }
+            @Override public void removeUpdate(javax.swing.event.DocumentEvent e) { filter(searchField.getText()); }
+            @Override public void changedUpdate(javax.swing.event.DocumentEvent e) { filter(searchField.getText()); }
+        });
+        searchField.addFocusListener(new java.awt.event.FocusAdapter() {
+            @Override public void focusGained(java.awt.event.FocusEvent e) { searchField.repaint(); }
+            @Override public void focusLost(java.awt.event.FocusEvent e) {
+                if (searchField.getText().isEmpty()) searchField.setFocusable(false);
+                searchField.repaint();
+            }
+        });
+        searchField.addMouseListener(new MouseAdapter() {
+            @Override public void mousePressed(MouseEvent e) {
+                if (!searchField.isFocusable()) {
+                    searchField.setFocusable(true);
+                    searchField.requestFocusInWindow();
+                }
+                if (!searchField.getText().isEmpty() && e.getX() > searchField.getWidth() - z(44)) {
+                    searchField.setText("");
+                    e.consume();
+                }
+            }
+        });
+        // Esc clears the search first (and only then does what Esc normally does)
+        searchField.getInputMap(JComponent.WHEN_FOCUSED).put(KeyStroke.getKeyStroke(java.awt.event.KeyEvent.VK_ESCAPE, 0), "clearSearch");
+        searchField.getActionMap().put("clearSearch", new AbstractAction() {
+            @Override public void actionPerformed(java.awt.event.ActionEvent e) {
+                if (!searchField.getText().isEmpty()) searchField.setText("");
+                else {
+                    searchField.setFocusable(false);      // gives the keyboard back to the game
+                    KeyboardFocusManager.getCurrentKeyboardFocusManager().clearGlobalFocusOwner();
+                }
+            }
+        });
+        JPanel wrap = new JPanel(new BorderLayout());
+        wrap.setOpaque(false);
+        wrap.setBorder(BorderFactory.createEmptyBorder(z(14), z(14), z(4), z(16)));
+        wrap.add(searchField, BorderLayout.CENTER);
+        return wrap;
+    }
+
+    /** Shows only the settings whose name, description or section matches every word typed. */
+    private void filter(String text) {
+        query = text == null ? "" : text.trim().toLowerCase(java.util.Locale.ROOT);
+        String[] words = query.isEmpty() ? new String[0] : query.split("\\s+");
+        boolean any = false;
+        for (Group gr : groups) {
+            boolean titleHit = words.length > 0 && matches(gr.title, words);
+            Row lastShown = null;
+            int shown = 0;
+            for (Row r : gr.rows) {
+                boolean on = words.length == 0 || titleHit || matches(r.label + " " + (r.desc == null ? "" : r.desc), words);
+                r.setVisible(on);
+                r.last = false;
+                if (on) { shown++; lastShown = r; }
+            }
+            if (lastShown != null) lastShown.last = true;
+            boolean show = shown > 0;
+            any |= show;
+            gr.gap.setVisible(show);
+            gr.head.setVisible(show);
+            gr.card.setVisible(show);
+            gr.card.setMaximumSize(new Dimension(Integer.MAX_VALUE, gr.card.getPreferredSize().height));
+        }
+        if (actions != null) actions.setVisible(words.length == 0);
+        if (tailStrut != null) tailStrut.setVisible(words.length == 0);
+        if (noMatch == null) {
+            noMatch = new JLabel();
+            noMatch.setFont(AnalysisTheme.medium(f(17f)));
+            noMatch.setForeground(BODY);
+            noMatch.setBorder(BorderFactory.createEmptyBorder(z(24), z(6), 0, 0));
+            noMatch.setAlignmentX(LEFT_ALIGNMENT);
+            body.add(noMatch, 0);
+        }
+        noMatch.setText("No setting matches \u201C" + (text == null ? "" : text.trim()) + "\u201D");
+        noMatch.setVisible(words.length > 0 && !any);
+        body.revalidate();
+        body.repaint();
+        JScrollPane sp = (JScrollPane) SwingUtilities.getAncestorOfClass(JScrollPane.class, body);
+        if (sp != null) sp.getVerticalScrollBar().setValue(0);
+    }
+
+    /** Ctrl+F: puts the cursor in the search box, if the settings panel is on screen. */
+    public void focusSearch() {
+        if (searchField == null || !searchField.isShowing()) return;
+        searchField.setFocusable(true);
+        searchField.requestFocusInWindow();
+        searchField.selectAll();
+    }
+
+    private static boolean matches(String hay, String[] words) {
+        String h = hay.toLowerCase(java.util.Locale.ROOT);
+        for (String w : words) if (!h.contains(w)) return false;
+        return true;
+    }
+
     /** A small heading and a rounded card holding the rows, hairlines between them. */
     private void group(String title, Row... rows) {
-        body.add(Box.createVerticalStrut(z(24)));
+        Component gap = Box.createVerticalStrut(z(24));
+        body.add(gap);
         JLabel head = new JLabel(title.toUpperCase()) {
             // the screen's accent (the board colour in a game), looked up as it paints
             @Override public Color getForeground() { return AnalysisTheme.accent(this).text; }
@@ -349,6 +510,8 @@ public class SettingsPanel extends JPanel {
         }
         card.setMaximumSize(new Dimension(Integer.MAX_VALUE, card.getPreferredSize().height));
         addItem(card);
+        groups.add(new Group(title, gap, head, card, rows));
+        if (!query.isEmpty()) SwingUtilities.invokeLater(() -> filter(searchField.getText()));
     }
 
     // ── the panel opening ────────────────────────────────────────────────────
@@ -1089,7 +1252,7 @@ public class SettingsPanel extends JPanel {
             {"Start game", "Enter"},
             {"Reset board", "Ctrl", "R"},
             {"Exit to menu", "Shift", "Esc"},
-            {"Flip board", "Ctrl", "F"},
+            {"Search settings", "Ctrl", "F"},
             {"Auto-flip on / off", "Ctrl", "Shift", "F"},
             {"Coordinates on / off", "Ctrl", "C"},
             {"Animation speed", "Ctrl", "Shift", "A"},

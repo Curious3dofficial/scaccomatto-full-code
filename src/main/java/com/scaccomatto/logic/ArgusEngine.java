@@ -1,3 +1,5 @@
+package com.scaccomatto.logic;
+
 import argus.api.Engine;
 import argus.api.Strength;
 
@@ -63,10 +65,10 @@ public class ArgusEngine {
      * Where the opening book is. During development that's the project's engines folder
      * (found by walking up from wherever the app was started, so a freshly rebuilt book
      * is picked up straight away). In an installed copy there is no engines folder, so
-     * the book that ships inside the app is copied out once to ~/.scaccomatto/argus.book
+     * the book that ships inside the app is copied out once to ~/.scaccomatto/argus.book (or ~/.scaccomatto-free)
      * and read from there. Null only if neither exists.
      */
-    static synchronized java.io.File bookFile() {
+    public static synchronized java.io.File bookFile() {
         java.io.File directory = new java.io.File(".").getAbsoluteFile();
         for (int depth = 0; depth < 6 && directory != null; depth++) {
             for (String rel : new String[]{"engines/argus.book"}) {
@@ -77,8 +79,12 @@ public class ArgusEngine {
         }
         try (java.io.InputStream in = ArgusEngine.class.getResourceAsStream("/assets/engine/argus.book")) {
             if (in == null) return null;
-            byte[] bytes = in.readAllBytes();
-            java.io.File out = new java.io.File(AppData.dir(), "argus.book");
+            // (read in a loop: InputStream.readAllBytes only exists from Android 13 on)
+            java.io.ByteArrayOutputStream buf = new java.io.ByteArrayOutputStream();
+            byte[] chunk = new byte[8192];
+            for (int n; (n = in.read(chunk)) > 0; ) buf.write(chunk, 0, n);
+            byte[] bytes = buf.toByteArray();
+            java.io.File out = new java.io.File(LogicFiles.dir(), "argus.book");
             // rewrite it whenever the app's own copy differs (a new version shipped a new book)
             if (!out.isFile() || !java.util.Arrays.equals(java.nio.file.Files.readAllBytes(out.toPath()), bytes)) {
                 out.getParentFile().mkdirs();

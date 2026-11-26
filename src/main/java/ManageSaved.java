@@ -5,6 +5,8 @@ import java.io.File;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.List;
+import com.scaccomatto.logic.Repertoire;
+import com.scaccomatto.logic.Review;
 
 /**
  * Settings > Storage & Data > Manage: everything saved as games and analysis, in one

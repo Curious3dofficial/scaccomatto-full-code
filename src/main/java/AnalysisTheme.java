@@ -7,6 +7,7 @@ import java.awt.geom.*;
 import java.awt.image.BufferedImage;
 import java.util.EnumMap;
 import java.util.Map;
+import com.scaccomatto.logic.Review;
 
 /**
  * The cream "Classic" look, packaged for the Analysis and Game Review screens: the
@@ -279,8 +280,24 @@ final class AnalysisTheme {
                 @Override public void mousePressed(MouseEvent e) { if (isEnabled()) press.set(true); }
                 @Override public void mouseReleased(MouseEvent e){ press.set(false); }
             });
-            addActionListener(e -> SoundManager.playExtraSound("tap.wav"));
+            // (the sound goes by the label as it was when clicked: Start Game turns itself
+            // into Game Review as it runs)
             if (action != null) addActionListener(e -> action.run());
+            // Swing runs the listeners added last first: added after the action, the press
+            // sound plays BEFORE it. (Before, an action that opened a popup -- the review
+            // depth picker -- held the sound back until the popup closed, so a click
+            // came out after the Classic / Standard sound.)
+            addActionListener(e -> SoundManager.playExtraSound(clickSound(e.getActionCommand())));
+        }
+
+        /**
+         * Start Game has its own sound; every other button taps. (The review sound belongs to
+         * the moment a review really starts -- see AnalysisGame.startReview -- not to a button.)
+         */
+        private static String clickSound(String text) {
+            String t = text == null ? "" : text.trim();
+            if (t.equalsIgnoreCase("Start Game")) return "start_game.wav";
+            return SoundManager.clickFor(t);          // Cancel / Back sound like going back
         }
 
         void setKind(Kind k) { kind = k; repaint(); }
@@ -399,12 +416,7 @@ final class AnalysisTheme {
             float cx = w / 2f, cy = h / 2f;
             float plate = d * (1f - 0.08f * p);
             Color fill, rim, ink;
-            boolean darkLook = light && UiTheme.DARK;      // the light X on a dark-mode screen
-            if (darkLook) {
-                fill = blend(new Color(44, 40, 54), new Color(58, 52, 72), t);
-                rim = blend(new Color(74, 66, 90), new Color(120, 92, 160), t);
-                ink = blend(new Color(196, 190, 208), new Color(250, 248, 255), t);
-            } else if (light) {
+            if (light) {
                 fill = blend(new Color(237, 234, 229), new Color(226, 221, 212), t);
                 rim = blend(new Color(224, 217, 203), new Color(196, 186, 168), t);
                 ink = blend(new Color(92, 80, 64), new Color(28, 22, 14), t);
@@ -413,14 +425,14 @@ final class AnalysisTheme {
                 rim = blend(CARD_BORDER, hoverEdge(this), t);
                 ink = blend(TEXT_BODY, TEXT_DARK, t);
             }
-            if (!isEnabled()) { ink = darkLook ? new Color(110, 104, 122) : light ? new Color(190, 182, 170) : TEXT_FAINT; }
+            if (!isEnabled()) { ink = light ? new Color(190, 182, 170) : TEXT_FAINT; }
             g2.setColor(fill);
             g2.fill(new java.awt.geom.Ellipse2D.Float(cx - plate / 2, cy - plate / 2, plate, plate));
             g2.setColor(rim);
             g2.setStroke(new BasicStroke(1.2f));
             g2.draw(new java.awt.geom.Ellipse2D.Float(cx - plate / 2 + 0.5f, cy - plate / 2 + 0.5f, plate - 1, plate - 1));
             if (isFocusOwner()) {
-                g2.setColor(darkLook ? new Color(163, 0, 251) : light ? new Color(196, 148, 52) : accent(this).base);
+                g2.setColor(light ? new Color(196, 148, 52) : accent(this).base);
                 g2.setStroke(new BasicStroke(2f));
                 g2.draw(new java.awt.geom.Ellipse2D.Float(cx - d / 2 - 1, cy - d / 2 - 1, d + 2, d + 2));
             }
@@ -731,15 +743,23 @@ final class AnalysisTheme {
                 break;
             }
             case GEAR: {
-                // settings: a ring with eight teeth
-                float r = s * 0.42f;
-                g2.draw(new java.awt.geom.Ellipse2D.Float(cx - r, cy - r, r * 2, r * 2));
-                for (int i = 0; i < 8; i++) {
-                    double a = Math.PI / 4 * i;
-                    p.moveTo(cx + Math.cos(a) * s * 0.62f, cy + Math.sin(a) * s * 0.62f);
-                    p.lineTo(cx + Math.cos(a) * s * 0.92f, cy + Math.sin(a) * s * 0.92f);
+                // settings: a chubby little cog -- a round body with six soft, rounded
+                // teeth and a round hole in the middle
+                java.awt.geom.Area cog = new java.awt.geom.Area(
+                        new java.awt.geom.Ellipse2D.Float(cx - s * 0.66f, cy - s * 0.66f, s * 1.32f, s * 1.32f));
+                float tw = s * 0.46f, th = s * 0.42f;
+                for (int i = 0; i < 6; i++) {
+                    java.awt.geom.Area tooth = new java.awt.geom.Area(new RoundRectangle2D.Float(
+                            -tw / 2f, -s * 0.98f, tw, th + s * 0.2f, tw * 0.62f, tw * 0.62f));
+                    java.awt.geom.AffineTransform at = new java.awt.geom.AffineTransform();
+                    at.translate(cx, cy);
+                    at.rotate(Math.PI / 3 * i + Math.PI / 6);
+                    cog.add(tooth.createTransformedArea(at));
                 }
-                g2.draw(p);
+                float hole = s * 0.27f;
+                cog.subtract(new java.awt.geom.Area(
+                        new java.awt.geom.Ellipse2D.Float(cx - hole, cy - hole, hole * 2, hole * 2)));
+                g2.fill(cog);
                 break;
             }
             case CHECKER: {

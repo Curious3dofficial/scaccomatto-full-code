@@ -2,6 +2,9 @@ import javax.swing.*;
 import java.awt.*;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import com.scaccomatto.logic.VariationTree;
+import com.scaccomatto.logic.Repertoire;
+import com.scaccomatto.logic.Review;
 
 /**
  * The analysis board's move history: a variation tree with the usual controls around it.
@@ -757,7 +760,7 @@ public final class AnalysisHistoryPanel extends JPanel {
         if (nextButton != null) nextButton.setEnabled(canGoForward);
         if (lastButton != null) lastButton.setEnabled(canGoForward);
         if (resetButton != null) resetButton.setEnabled(hasMoves);
-        if (reviewButton != null) reviewButton.setEnabled(hasMoves);
+        if (reviewButton != null) reviewButton.setEnabled(hasMoves && !reviewBlocked(reviewButton.getText()));
     }
 
     /** Lets a live game reuse the analysis screen footer for setup and game actions. */
@@ -783,7 +786,20 @@ public final class AnalysisHistoryPanel extends JPanel {
         onReset = secondaryAction;
         onReview = primaryAction;
         resetButton.setEnabled(secondaryEnabled);
-        reviewButton.setEnabled(primaryEnabled);
+        reviewButton.setEnabled(primaryEnabled && !reviewBlocked(primaryText));
+    }
+
+    /** Game Review is greyed out for every mode but classic chess. */
+    private boolean reviewLocked;
+
+    public void setReviewLocked(boolean locked) {
+        if (reviewLocked == locked) return;
+        reviewLocked = locked;
+        if (reviewButton != null && locked && reviewBlocked(reviewButton.getText())) reviewButton.setEnabled(false);
+    }
+
+    private boolean reviewBlocked(String label) {
+        return reviewLocked && label != null && "Game Review".equalsIgnoreCase(label.trim());
     }
 
     private void run(Runnable r) {

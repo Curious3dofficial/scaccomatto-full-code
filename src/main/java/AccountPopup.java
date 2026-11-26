@@ -11,6 +11,7 @@ import java.time.format.TextStyle;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import com.scaccomatto.logic.Review;
 
 /**
  * Account popup in the new cream theme ("Classic" card: white, 40px
@@ -46,8 +47,8 @@ final class AccountPopup {
     private static final Color RED = UiTheme.c(206, 72, 62);
     private static final Color RED_EDGE = UiTheme.c(165, 50, 42);
     /** Green and red for text (wins, losses, notes): brighter in dark mode so they stand out. */
-    private static Color winGreen() { return UiTheme.DARK ? UiTheme.raw(74, 222, 128) : GREEN_EDGE; }
-    private static Color lossRed() { return UiTheme.DARK ? UiTheme.raw(248, 113, 113) : RED_EDGE; }
+    private static Color winGreen() { return GREEN_EDGE; }
+    private static Color lossRed() { return RED_EDGE; }
 
     // Everything in the popup is drawn at S x its base size: 1.5x as asked,
     // but capped so the tallest page (Create Account, ~840px at 1x) still
@@ -295,7 +296,13 @@ final class AccountPopup {
     private Card card;
     private JComponent page;
 
+    /** From the main screen: the win-rate bar counts up as the popup opens. */
     static void show(Window owner) {
+        show(owner, true);
+    }
+
+    /** {@code countUp} false (e.g. from Settings): the win-rate bar shows full straight away. */
+    static void show(Window owner, boolean countUp) {
         if (!accountsAvailable()) {
             // no account server yet: say so, instead of a log-in form that can't connect
             MainMenu menu = owner instanceof MainMenu ? (MainMenu) owner : null;
@@ -308,8 +315,13 @@ final class AccountPopup {
             }
             return;
         }
-        new AccountPopup().open(owner);
+        AccountPopup p = new AccountPopup();
+        p.introAnimation = countUp;
+        p.open(owner);
     }
+
+    private boolean introAnimation = true, winRatePlayed;
+    private WinRateBar lastWinRateBar;
 
     /**
      * Whether this copy has accounts at all: true when this build has Firebase settings (firebase.properties)
@@ -461,7 +473,7 @@ final class AccountPopup {
         Btn later = new Btn("NOT NOW", Btn.GREY_STYLE);
         later.setPreferredSize(new Dimension(s(220), s(64)));
         later.addActionListener(e -> {
-            SoundManager.playExtraSound("tap.wav");
+            SoundManager.playExtraSound(SoundManager.BACK);
             d.dispose();
         });
         Btn login = new Btn("LOG IN", Btn.GREEN_STYLE);
@@ -1093,7 +1105,7 @@ final class AccountPopup {
         });
         Btn back = new Btn("WRONG EMAIL?", Btn.GREY_STYLE);
         back.addActionListener(e -> {
-            SoundManager.playExtraSound("tap.wav");
+            SoundManager.playExtraSound(SoundManager.BACK);
             Thread t = new Thread(API::cancelSignup, "cancel-signup");
             t.setDaemon(true);
             t.start();
@@ -1226,7 +1238,12 @@ final class AccountPopup {
         stats.add(new StatTile(String.valueOf(me.draws), "DRAWS", TEXT_MUTED));
         p.add(full(stats, s(132)));
         p.add(Box.createVerticalStrut(s(16)));
-        p.add(full(new WinRateBar(me.wins, me.draws, me.losses), s(62)));
+        // counts up once per opening from the main screen; coming back to this page (or the page
+        // being rebuilt when fresh stats arrive) carries on or shows it full, never twice
+        WinRateBar bar = new WinRateBar(me.wins, me.draws, me.losses, lastWinRateBar, introAnimation && !winRatePlayed);
+        winRatePlayed = true;
+        lastWinRateBar = bar;
+        p.add(full(bar, s(62)));
         p.add(gap(s(24)));
 
         // --- actions
@@ -1414,7 +1431,7 @@ final class AccountPopup {
 
         Btn back = new Btn("BACK", Btn.GREY_STYLE);
         back.addActionListener(e -> {
-            SoundManager.playExtraSound("tap.wav");
+            SoundManager.playExtraSound(SoundManager.BACK);
             setPage(profilePage());
         });
         p.add(wide(back, s(66)));
@@ -1537,7 +1554,7 @@ final class AccountPopup {
 
         Btn back = new Btn("BACK", Btn.GREY_STYLE);
         back.addActionListener(e -> {
-            SoundManager.playExtraSound("tap.wav");
+            SoundManager.playExtraSound(SoundManager.BACK);
             setPage(profilePage());
         });
         p.add(wide(back, s(66)));
@@ -2032,7 +2049,7 @@ final class AccountPopup {
 
         Btn back = new Btn("BACK", Btn.GREY_STYLE);
         back.addActionListener(e -> {
-            SoundManager.playExtraSound("tap.wav");
+            SoundManager.playExtraSound(SoundManager.BACK);
             setPage(profilePage());
         });
         p.add(full(back, s(68)));
@@ -2145,7 +2162,7 @@ final class AccountPopup {
         JPanel actions = transparent(new GridLayout(1, 2, s(14), 0));
         Btn cancel = new Btn("CANCEL", Btn.GREY_STYLE);
         cancel.addActionListener(e -> {
-            SoundManager.playExtraSound("tap.wav");
+            SoundManager.playExtraSound(SoundManager.BACK);
             setPage(profilePage());
         });
         Btn save = new Btn("SAVE", Btn.GREEN_STYLE);
@@ -2891,7 +2908,7 @@ final class AccountPopup {
             Graphics2D g = quality(g0);
             int arc = s(14);
             if (selected) {
-                g.setColor(UiTheme.inkFill(TEXT_DARK));
+                g.setColor(TEXT_DARK);
                 g.fillRoundRect(0, 0, getWidth(), getHeight(), arc, arc);
             } else {
                 g.setColor(blend(UiTheme.c(Color.WHITE), HOVER_BG, hover.value()));
@@ -3095,7 +3112,7 @@ final class AccountPopup {
             gb.translate(0, y);
             gb.scale(S, S);
             if (on) {
-                gb.setColor(UiTheme.inkFill(TEXT_DARK));
+                gb.setColor(TEXT_DARK);
                 gb.fillRoundRect(0, 0, 22, 22, 7, 7);
                 gb.setColor(Color.WHITE);
                 gb.setStroke(new BasicStroke(2.6f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
@@ -3246,7 +3263,7 @@ final class AccountPopup {
             actions.setPreferredSize(new Dimension(s(440), s(68)));
             Btn cancel = new Btn("CANCEL", Btn.GREY_STYLE);
             cancel.addActionListener(e -> {
-                SoundManager.playExtraSound("tap.wav");
+                SoundManager.playExtraSound(SoundManager.BACK);
                 d.dispose();
             });
             Btn save = new Btn("SAVE", Btn.GREEN_STYLE);
@@ -3347,7 +3364,7 @@ final class AccountPopup {
             int w = getWidth();
             int h = getHeight();
             RoundRectangle2D frame = new RoundRectangle2D.Float(0, 0, w, h, s(24), s(24));
-            g.setColor(UiTheme.same(new Color(40, 36, 30)));
+            g.setColor(new Color(40, 36, 30));
             g.fill(frame);
             Graphics2D gi = (Graphics2D) g.create();
             gi.clip(frame);
@@ -3521,10 +3538,10 @@ final class AccountPopup {
             Graphics2D g = quality(g0);
             int w = getWidth();
             int h = getHeight();
-            g.setColor(UiTheme.inkFill(TEXT_DARK));
+            g.setColor(TEXT_DARK);
             g.fillRoundRect(0, 0, w, h, s(20), s(20));
             g.setFont(MainMenu.variantDisplayFont(sf(15f)));
-            g.setColor(UiTheme.DARK ? Color.BLACK : GOLD_LIGHT);     // in dark mode the gold turns purple, like the pill
+            g.setColor(GOLD_LIGHT);
             FontMetrics small = g.getFontMetrics();
             g.drawString("ELO", (w - small.stringWidth("ELO")) / 2, s(24));
             g.setFont(MainMenu.variantDisplayFont(sf(32f)));
@@ -3579,21 +3596,68 @@ final class AccountPopup {
     private static final class WinRateBar extends JComponent {
         private final int wins, draws, losses;
         private float grow = 0f;               // 0..1, the bar sliding in
-        private final long born = System.nanoTime();
-        private Timer anim;
+        private long born;
+        private final Timer anim;
+        private Font headFont, pctFont, noneFont;
+        private float fontScale = -1f;
 
-        WinRateBar(int wins, int draws, int losses) {
+        /** The number on the right as it counts up (whole percent), and where it's headed. */
+        private int shown, target;
+        private boolean started;
+
+        /**
+         * {@code previous} is the bar this one replaces (the page is rebuilt when fresh stats
+         * arrive): the count carries on from where that one was, instead of starting over.
+         * {@code animate} false (or a finished previous) shows it full straight away.
+         */
+        WinRateBar(int wins, int draws, int losses, WinRateBar previous, boolean animate) {
             this.wins = wins;
             this.draws = draws;
             this.losses = losses;
-            anim = new Timer(15, e -> {
-                float t = Math.min(1f, (System.nanoTime() - born) / 1e6f / 900f);
-                grow = 1f - (float) Math.pow(1f - t, 3);            // ease-out
-                repaint();
-                if (t >= 1f) ((Timer) e.getSource()).stop();
+            int games = wins + draws + losses;
+            target = games == 0 ? 0 : Math.round(100f * wins / games);
+            // the one before was still counting (or hadn't started yet): carry on from its number
+            boolean carry = previous != null && (previous.anim.isRunning()
+                    || (!previous.started && previous.shown != previous.target));
+            if (previous != null) previous.anim.stop();
+            if (carry) shown = Math.min(previous.shown, target);
+            else if (animate && previous == null && target > 0) shown = 0;
+            else shown = target;
+            updateGrow();
+            // one number at a time, every number from 1 up -- never skipping ahead
+            anim = new Timer(12, e -> {
+                if (shown < target) shown++;
+                else if (shown > target) shown--;
+                updateGrow();
+                int barH = s(18);
+                repaint(0, getHeight() - barH - s(4), getWidth(), barH + s(4));
+                repaint(getWidth() / 2, 0, getWidth() - getWidth() / 2, Math.max(1, getHeight() - barH));
+                if (shown == target) ((Timer) e.getSource()).stop();
             });
-            anim.setInitialDelay(180);
-            anim.start();
+            anim.setCoalesce(false);
+            anim.setInitialDelay(carry && previous.started ? 0 : 160);
+            // it counts once it's really on screen (the popup's own opening is a still picture)
+            Runnable go = () -> {
+                if (started || shown == target) return;
+                started = true;
+                anim.start();
+            };
+            addHierarchyListener(e -> {
+                if ((e.getChangeFlags() & java.awt.event.HierarchyEvent.SHOWING_CHANGED) != 0 && isShowing()) go.run();
+            });
+        }
+
+        private void updateGrow() {
+            grow = target == 0 ? 1f : Math.max(0f, Math.min(1f, shown / (float) target));
+        }
+
+        private void fonts() {
+            float k = sf(1f);
+            if (k == fontScale && headFont != null) return;
+            fontScale = k;
+            headFont = MainMenu.variantDisplayFont(sf(21f));
+            pctFont = MainMenu.variantDisplayFont(sf(26f));
+            noneFont = UiFonts.subtext(sf(19f));
         }
 
         @Override
@@ -3606,21 +3670,21 @@ final class AccountPopup {
             int percent = none ? 0 : Math.round(100f * wins / games);
 
             // the heading line: WIN RATE ............ 62%
-            Font head = MainMenu.variantDisplayFont(sf(21f));
-            g.setFont(head);
+            fonts();
+            g.setFont(headFont);
             FontMetrics fm = g.getFontMetrics();
             int base = fm.getAscent();
             g.setColor(TEXT_DARK);
             g.drawString("WIN RATE", 0, base);
             String right;
             if (none) {
-                g.setFont(UiFonts.subtext(sf(19f)));
+                g.setFont(noneFont);
                 g.setColor(TEXT_MUTED);
                 right = "No games yet";
             } else {
-                g.setFont(MainMenu.variantDisplayFont(sf(26f)));
+                g.setFont(pctFont);
                 g.setColor(winGreen());
-                right = Math.round(percent * grow) + "%";
+                right = shown + "%";
             }
             FontMetrics rm = g.getFontMetrics();
             g.drawString(right, w - rm.stringWidth(right), base);

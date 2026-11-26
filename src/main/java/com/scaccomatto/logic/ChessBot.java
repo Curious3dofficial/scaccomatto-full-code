@@ -1,3 +1,5 @@
+package com.scaccomatto.logic;
+
 import argus.api.Strength;
 
 /**
@@ -44,7 +46,7 @@ public class ChessBot {
             "Margot", 2200, 1600, "Never in a hurry. Argus at full strength");
 
     public static final ChessBot LEVI = new ChessBot(
-            "Levi", 3200, 2000, "Beyond what this engine can reach");
+            "Grandmother Levi", 3200, 2000, "Beyond what this engine can reach");
 
     private ChessBot(String name, int elo, int moveTime, String blurb) {
         this.name = name;

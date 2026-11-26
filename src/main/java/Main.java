@@ -6,8 +6,10 @@ import java.awt.event.KeyEvent;
 
 public class Main {
     public static void main(String[] args) {
-        // a newer Argus downloaded earlier: start the game again with it (see ArgusBoot)
-        if (ArgusBoot.relaunch(args)) return;
+        // the shared game logic keeps its files (opening book copy, repertoire) in the app's folder
+        com.scaccomatto.logic.LogicFiles.useFolder(AppData::dir);
+        // full version: a newer Argus downloaded earlier starts the game again with it
+        if (Edition.relaunched(args)) return;
         // Used to boot the old standalone Intro.java splash screen; that
         // sequence has since been ported into MainMenu's own StartupIntroPane
         // (installStartupIntro()/startStartupIntro()), so launching MainMenu
@@ -16,15 +18,14 @@ public class Main {
         CrashLog.install();
         AppSettings.resetAudioForLaunch();     // all themes in turn, volume at 100%, every launch
         PopupCentring.install();
-        // closing the app: stop showing as online to friends straight away
-        Runtime.getRuntime().addShutdownHook(new Thread(Friends::clearPresence, "presence-off"));
+        Edition.onStartup();
         PopupSound.install();
         installGlobalMuteShortcut();
         TextEditKeys.install();               // Ctrl+Backspace / Ctrl+Delete in every text box
         SmoothFade.installFrameSync();
         SmoothScroll.install();
         SwingUtilities.invokeLater(MainMenu::new);
-        ArgusUpdater.start();                  // keeps Argus up to date, quietly
+        Edition.afterLaunch();
     }
 
     // "M" toggles mute/unmute from anywhere in the app -- main menu, a

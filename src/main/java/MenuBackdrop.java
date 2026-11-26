@@ -25,15 +25,19 @@ import java.io.InputStream;
  * hurries that entrance hurries the blur too). Play a Friend, Play a Bot and Online show
  * it blurred; Spectate has none. Back from the Board Room makes it sharp again.
  *
- * <p>The pictures are packed in the game: {@code assets/background_light.png} for the light
- * look and {@code assets/background_dark.png} for the dark one (switching the look switches
- * the picture). If one is missing, the menus just show their plain colours.
+ * <p>The picture is packed in the game: {@code assets/background_light.png}. If it's
+ * missing, the menus just show their plain colours.
+ *
+ * <p>There can also be a panorama ({@code assets/background_light_pano.png}): one wide
+ * picture whose right edge runs straight on into its left edge. Then the picture very slowly
+ * turns, round and round, like a 360-degree view. The turning only runs while a menu that
+ * shows the picture is on screen. Without a panorama the still picture shows.
  */
 final class MenuBackdrop {
     private MenuBackdrop() { }
 
     private static final String LIGHT = "/assets/background_light.png";
-    private static final String DARK = "/assets/background_dark.png";
+    private static final String LIGHT_PANO = "/assets/background_light_pano.png";
 
     /** How far each blur step shrinks the picture: sharp, then softer and softer. */
     private static final int[] LEVEL_SHRINK = {1, 6, 12, 24};
@@ -43,9 +47,11 @@ final class MenuBackdrop {
     /** The part of that before the title starts dropping. */
     private static final int PLAY_TO_DROP_MS = 480 + 1000;
 
-    // sharp ... most blurred, all the same size; one set per look, made when first needed
-    private static volatile BufferedImage[] lightLevels, darkLevels;
-    private static volatile boolean lightTried, darkTried;
+    // sharp ... most blurred, all the same size, made when first needed
+    private static volatile BufferedImage[] levels;
+    /** Whether the picture is a panorama (it turns) or a still picture. */
+    private static volatile boolean pano;
+    private static volatile boolean tried;
     private static volatile boolean loading;
 
     private static JRootPane root;
@@ -60,37 +66,148 @@ final class MenuBackdrop {
 
     // ── wiring ─────────────────────────────────────────────────────────────
 
+    // ── the slow turn ──────────────────────────────────────────────────────
+
+    /** How fast it turns, in pixels a second on a 1080-pixel-tall screen (one full turn: a few minutes). */
+    private static final double DRIFT_PER_SEC = 20.0;
+    private static final long DRIFT_START = System.nanoTime();
+    /** The menus that showed the picture lately: they're repainted while it drifts. */
+    private static final java.util.Map<JComponent, Boolean> SHOWN =
+            java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
+    private static Timer drift;
+
+    /** How far along the strip it has drifted, for a strip {@code stripW} wide on a screen {@code h} tall. */
+    private static int driftOffset(int stripW, int h) {
+        double px = (System.nanoTime() - DRIFT_START) / 1e9 * DRIFT_PER_SEC * (h / 1080.0);
+        return (int) Math.floor(px % stripW);
+    }
+
+    /** About 60 times a second: repaint whichever menu is showing the picture (nothing during a game). */
+    private static void startDrift() {
+        if (drift != null) return;
+        final int[] tick = {0};
+        drift = new Timer(16, e -> {
+            tick[0]++;
+            java.util.List<java.util.Map.Entry<JComponent, Boolean>> cs;
+            synchronized (SHOWN) { cs = new java.util.ArrayList<>(SHOWN.entrySet()); }
+            for (java.util.Map.Entry<JComponent, Boolean> en : cs) {
+                JComponent c = en.getKey();
+                if (c == null) continue;
+                if (!c.isShowing()) { SHOWN.remove(c); continue; }
+                // behind the blur the slow drift can't be told from 20 frames a second, and a
+                // busy screen (the bot list...) then isn't redrawn whole 60 times a second
+                boolean blurred = Boolean.TRUE.equals(en.getValue());
+                if (!blurred || tick[0] % 3 == 0) c.repaint();
+            }
+        });
+        drift.setCoalesce(true);
+        drift.start();
+    }
+
     /** The app window: what to repaint while the picture changes. Loads the picture. */
     static void attach(JRootPane rootPane) {
         root = rootPane;
-        UiTheme.onChange(() -> { refresh(); repaintAll(); });
         refresh();
+        refreshStill();         // ready for Settings and Achievements
+        startDrift();
     }
 
-    /** Makes the blur steps for the look showing now, if they aren't made yet (in the background). */
+    /** Makes the blur steps, if they aren't made yet (in the background). */
     static void refresh() {
-        final boolean dark = UiTheme.DARK;
-        if (loading || (dark ? darkTried : lightTried)) return;
+        if (loading || tried) return;
         loading = true;
         Thread t = new Thread(() -> {
             BufferedImage[] made = null;
-            try (InputStream in = MenuBackdrop.class.getResourceAsStream(dark ? DARK : LIGHT)) {
-                BufferedImage src = in == null ? null : ImageIO.read(in);
-                if (src != null) made = build(src, targetSize());
+            boolean isPano = false;
+            try {
+                BufferedImage src = read(LIGHT_PANO);
+                if (src != null) {
+                    isPano = true;
+                } else {
+                    src = read(LIGHT);
+                }
+                if (src != null) made = build(src, targetSize(), isPano);
             } catch (Throwable ignored) {
                 // a missing or broken picture just means the plain background
+                isPano = false;
             } finally {
-                if (dark) { darkLevels = made; darkTried = true; } else { lightLevels = made; lightTried = true; }
+                levels = made;
+                pano = isPano;
+                tried = true;
                 loading = false;
-                SwingUtilities.invokeLater(() -> {
-                    if (UiTheme.DARK != dark) refresh();      // the look changed meanwhile
-                    repaintAll();
-                });
+                SwingUtilities.invokeLater(MenuBackdrop::repaintAll);
             }
         }, "menu-backdrop");
         t.setDaemon(true);
         t.setPriority(Thread.MIN_PRIORITY + 1);
         t.start();
+    }
+
+    // ── the still picture, for full-screen pages (Settings, Achievements) ─────
+
+    /** The still picture, softly blurred, made when first needed. Never turns. */
+    private static volatile BufferedImage still;
+    private static volatile boolean stillTried, stillLoading;
+
+    private static void refreshStill() {
+        if (stillLoading || stillTried) return;
+        stillLoading = true;
+        Thread t = new Thread(() -> {
+            BufferedImage made = null;
+            try {
+                BufferedImage src = read(LIGHT);
+                if (src != null) {
+                    Dimension size = targetSize();
+                    BufferedImage base = cover(src, Math.max(1, size.width), Math.max(1, size.height));
+                    made = toScreenFormat(blurred(base, LEVEL_SHRINK[LEVEL_SHRINK.length - 1]));
+                }
+            } catch (Throwable ignored) {
+                // no picture: the page keeps its plain colours
+            } finally {
+                still = made;
+                stillTried = true;
+                stillLoading = false;
+                SwingUtilities.invokeLater(MenuBackdrop::repaintAll);
+            }
+        }, "menu-backdrop-still");
+        t.setDaemon(true);
+        t.setPriority(Thread.MIN_PRIORITY + 1);
+        t.start();
+    }
+
+    /** Draws the still picture (blurred, not turning) behind a full-screen page like Settings. */
+    static void paintStill(JComponent c, Graphics g) {
+        BufferedImage img = still;
+        if (img == null) {
+            if (!stillTried) refreshStill();
+            return;
+        }
+        if (c.getWidth() <= 0) return;
+        JRootPane r = root != null ? root : SwingUtilities.getRootPane(c);
+        int x = 0, y = 0, w = c.getWidth(), h = c.getHeight();
+        if (r != null && r.getWidth() > 0 && SwingUtilities.isDescendingFrom(c, r)) {
+            Point p = SwingUtilities.convertPoint(c, 0, 0, r);
+            x = -p.x;
+            y = -p.y;
+            w = r.getWidth();
+            h = r.getHeight();
+        }
+        Graphics2D g2 = (Graphics2D) g.create();
+        try {
+            g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+            if (img.getWidth() == w && img.getHeight() == h) g2.drawImage(img, x, y, null);
+            else g2.drawImage(img, x, y, w, h, null);
+        } finally {
+            g2.dispose();
+        }
+    }
+
+    private static BufferedImage read(String path) {
+        try (InputStream in = MenuBackdrop.class.getResourceAsStream(path)) {
+            return in == null ? null : ImageIO.read(in);
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     private static Dimension targetSize() {
@@ -212,8 +329,8 @@ final class MenuBackdrop {
     }
 
     private static void paint(JComponent c, Graphics g, float amount) {
-        BufferedImage[] lv = UiTheme.DARK ? darkLevels : lightLevels;
-        if (lv == null && !(UiTheme.DARK ? darkTried : lightTried)) refresh();
+        BufferedImage[] lv = levels;
+        if (lv == null && !tried) refresh();
         float a = appeared ? 1f : appear;
         if (lv == null || a <= 0f || c.getWidth() <= 0) return;
         JRootPane r = root != null ? root : SwingUtilities.getRootPane(c);
@@ -225,36 +342,78 @@ final class MenuBackdrop {
             w = r.getWidth();
             h = r.getHeight();
         }
+        int stripW, off;
+        if (pano) {
+            SHOWN.put(c, amount >= 0.98f);    // keeps turning while this menu shows (value: blurred)
+            // the strip at this window's height (it was made at the screen's height, so normally 1:1)
+            stripW = Math.max(1, (int) Math.round(lv[0].getWidth() * (h / (double) lv[0].getHeight())));
+            off = driftOffset(stripW, h);
+        } else {
+            stripW = w;                       // a still picture, the size of the window
+            off = 0;
+        }
         Graphics2D g2 = (Graphics2D) g.create();
         try {
             g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
             float f = Math.max(0f, Math.min(1f, amount)) * (lv.length - 1);
             int i = Math.min(lv.length - 1, (int) Math.floor(f));
             float frac = f - i;
-            draw(g2, lv[i], x, y, w, h, a);
-            if (frac > 0.002f && i + 1 < lv.length) draw(g2, lv[i + 1], x, y, w, h, a * frac);
+            draw(g2, lv[i], x - off, y, stripW, h, w, a);
+            if (frac > 0.002f && i + 1 < lv.length) draw(g2, lv[i + 1], x - off, y, stripW, h, w, a * frac);
         } finally {
             g2.dispose();
         }
     }
 
-    private static void draw(Graphics2D g, BufferedImage img, int x, int y, int w, int h, float alpha) {
+    /**
+     * Draws the strip starting at {@code x}, and its next turn right after it: the strip is
+     * at least two windows wide and has drifted less than one strip, so that covers the window.
+     */
+    private static void draw(Graphics2D g, BufferedImage img, int x, int y, int stripW, int h, int winW, float alpha) {
         Composite old = g.getComposite();
         if (alpha < 1f) g.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER, alpha));
-        if (img.getWidth() == w && img.getHeight() == h) g.drawImage(img, x, y, null);
-        else g.drawImage(img, x, y, w, h, null);
+        for (int k = 0; k < 2; k++) {
+            int sx = x + k * stripW;
+            if (img.getWidth() == stripW && img.getHeight() == h) g.drawImage(img, sx, y, null);
+            else g.drawImage(img, sx, y, stripW, h, null);
+        }
         g.setComposite(old);
     }
 
     // ── making the blur steps ──────────────────────────────────────────────
 
-    private static BufferedImage[] build(BufferedImage src, Dimension size) {
+    private static BufferedImage[] build(BufferedImage src, Dimension size, boolean pano) {
         int w = Math.max(1, size.width), h = Math.max(1, size.height);
-        BufferedImage base = cover(src, w, h);
         BufferedImage[] out = new BufferedImage[LEVEL_SHRINK.length];
+        if (!pano) {
+            BufferedImage base = cover(src, w, h);
+            out[0] = toScreenFormat(base);
+            for (int i = 1; i < LEVEL_SHRINK.length; i++) out[i] = toScreenFormat(blurred(base, LEVEL_SHRINK[i]));
+            return out;
+        }
+        // a panorama: its full width at the screen's height (never narrower than the screen)
+        int pw = Math.max(w, (int) Math.round(src.getWidth() * (h / (double) src.getHeight())));
+        BufferedImage base = scale(src, pw, h);
         out[0] = toScreenFormat(base);
-        for (int i = 1; i < LEVEL_SHRINK.length; i++) out[i] = toScreenFormat(blurred(base, LEVEL_SHRINK[i]));
+        for (int i = 1; i < LEVEL_SHRINK.length; i++) out[i] = toScreenFormat(blurredAround(base, LEVEL_SHRINK[i]));
         return out;
+    }
+
+    /**
+     * The blur for a panorama: the far edges are blurred as the neighbours they are (the
+     * strip is padded with its own other end first), so the blurred strip still joins up.
+     */
+    private static BufferedImage blurredAround(BufferedImage base, int shrink) {
+        int w = base.getWidth(), h = base.getHeight();
+        int pad = Math.min(w, shrink * 16);
+        BufferedImage wide = new BufferedImage(w + 2 * pad, h, BufferedImage.TYPE_INT_RGB);
+        Graphics2D g = wide.createGraphics();
+        g.drawImage(base, pad, 0, null);
+        g.drawImage(base, pad - w, 0, null);           // its right end, before the start
+        g.drawImage(base, pad + w, 0, null);           // its left end, after the end
+        g.dispose();
+        BufferedImage b = blurred(wide, shrink);
+        return b.getSubimage(pad, 0, w, h);
     }
 
     /** The picture scaled to fill w x h, cropped in the middle (like a desktop wallpaper). */
@@ -266,7 +425,7 @@ final class MenuBackdrop {
         while (img.getWidth() / 2 >= sw && img.getHeight() / 2 >= sh) img = scale(img, img.getWidth() / 2, img.getHeight() / 2);
         BufferedImage out = new BufferedImage(w, h, BufferedImage.TYPE_INT_RGB);
         Graphics2D g = out.createGraphics();
-        g.setColor(UiTheme.DARK ? new Color(0x22, 0x20, 0x29) : new Color(0xF8, 0xF6, 0xF1));
+        g.setColor(new Color(0xF8, 0xF6, 0xF1));
         g.fillRect(0, 0, w, h);
         g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC);
         g.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY);

@@ -7,6 +7,7 @@ import java.awt.image.BufferedImage;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import com.scaccomatto.logic.Review;
 
 /**
  * The review summary drawn as one picture to save or send: both players with their

@@ -29,6 +29,8 @@ import java.util.prefs.Preferences;
  * everything the app has kept on this computer.
  */
 final class AppData {
+    // the shared game logic (com.scaccomatto.logic) keeps its files in this same folder
+    static { com.scaccomatto.logic.LogicFiles.useFolder(AppData::dir); }
     private AppData() { }
 
     private static final String KEY = "dataFolder";

@@ -1,3 +1,5 @@
+package com.scaccomatto.logic;
+
 /** Named chess openings (ECO code, name, moves): the Lichess chess-openings list
  *  (github.com/lichess-org/chess-openings, CC0), 3865 lines. */
 public final class OpeningBookData {

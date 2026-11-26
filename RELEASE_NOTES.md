@@ -1,3 +1,24 @@
+# Scaccomatto 1.2.1
+
+**New in 1.2.1**
+- The clock shows hundredths of a second in the last ten seconds, gives a little warning sound when it turns red, and a premove now costs a tenth of a second, like on chess.com.
+- The captured pieces next to each name now use your piece set, and when you step back through the moves they show what had been taken by then.
+- Stepping back over a capture now brings the taken piece back onto its square instead of it just appearing.
+- New sounds for starting a game and Game Review, and Back and Cancel buttons now sound like going back.
+- Esc closes popups and leaves the Import PGN and Analysis screens.
+- In Analysis, the arrow keys step through the moves again, and the evaluation bar shows 1-0, 0-1 or ½-½ when the game is over.
+- Game Review is for normal chess games; for the variants the button is greyed out.
+- Your win rate bar counts up smoothly, and only when you open your account from the main screen.
+- A frosted-glass title bar and friendlier settings and eye icons.
+- The Eyes, Skulls and Prmi piece sets are taking a short break. They'll be back soon.
+
+**Fixed**
+- En passant was sometimes allowed when it left your own king in check.
+- After a pawn promoted to a rook in a corner, the game could still think the other side was able to castle there.
+- In Atomic, a pawn that captured while promoting blew up, but the new queen appeared anyway.
+- Duck chess: the clock now switches over once the duck has landed.
+- Three-check rings and the Atomic blast cloud run more smoothly.
+
 # Scaccomatto 1.2.0
 
 **New in 1.2.0**
@@ -47,4 +68,4 @@
 
 **Install**
 - Windows: run the `.exe`. If Windows warns you, click *More info*, then *Run anyway*.
-- Linux: `sudo apt install ./scaccomatto_1.2.0_amd64.deb`
+- Linux: `sudo apt install ./scaccomatto_1.2.1_amd64.deb`

@@ -19,6 +19,7 @@ import java.util.Map;
  *
  * <ul>
  *   <li>Every error nobody caught goes into {@code ~/.scaccomatto/logs/crash-DATE.log}
+ *       (~/.scaccomatto-free for the free version)
  *       with the app version, system and the full trace (the last 10 days are kept).</li>
  *   <li>Everything the app prints as an error while running is also copied into
  *       {@code ~/.scaccomatto/logs/app.log} (the previous run's is kept as app.old.log).</li>
@@ -54,7 +55,7 @@ final class CrashLog {
 
     /** Writes one uncaught error to today's crash file. */
     static synchronized void record(Thread thread, Throwable error) {
-        try { ArgusUpdater.noticeCrash(error); } catch (Throwable ignored) { }
+        Edition.noticeCrash(error);
         try {
             StringWriter trace = new StringWriter();
             error.printStackTrace(new PrintWriter(trace));
@@ -85,7 +86,7 @@ final class CrashLog {
 
     private static String safeTheme() {
         try {
-            return UiTheme.DARK ? "dark" : "light";
+            return "light";
         } catch (Throwable t) {
             return "?";
         }

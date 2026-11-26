@@ -12,8 +12,43 @@ import java.net.URL;
 import javax.swing.plaf.basic.BasicScrollBarUI;
 import java.util.ArrayDeque;
 import java.util.Deque;
+import com.scaccomatto.logic.ChessBot;
+import com.scaccomatto.logic.OpeningDetector;
 
 public class MainMenu extends JFrame implements ActionListener {
+    /** A round badge with a padlock in it, centred on (cx, cy), {@code d} across. */
+    static void paintLockBadge(Graphics2D g0, float cx, float cy, float d) {
+        Graphics2D g = (Graphics2D) g0.create();
+        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+        g.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE);
+        float r = d / 2f;
+        g.setColor(UiTheme.raw(25, 18, 10, 40));
+        g.fill(new java.awt.geom.Ellipse2D.Float(cx - r, cy - r + d * 0.06f, d, d));       // soft shadow
+        g.setColor(UiTheme.c(Color.WHITE));
+        g.fill(new java.awt.geom.Ellipse2D.Float(cx - r, cy - r, d, d));
+        g.setColor(UiTheme.c(214, 207, 193));
+        g.setStroke(new BasicStroke(Math.max(1f, d * 0.04f)));
+        g.draw(new java.awt.geom.Ellipse2D.Float(cx - r, cy - r, d, d));
+        // the padlock: an arched shackle over a rounded body, with a keyhole
+        Color ink = UiTheme.c(120, 106, 88);
+        float bw = d * 0.46f, bh = d * 0.34f, bx = cx - bw / 2f, by = cy - d * 0.04f;
+        float sw = d * 0.30f, st = d * 0.075f;
+        g.setColor(ink);
+        g.setStroke(new BasicStroke(st, BasicStroke.CAP_BUTT, BasicStroke.JOIN_ROUND));
+        java.awt.geom.Path2D.Float shackle = new java.awt.geom.Path2D.Float();
+        shackle.moveTo(cx - sw / 2f, by + st * 0.2f);
+        shackle.lineTo(cx - sw / 2f, by - d * 0.10f);
+        shackle.curveTo(cx - sw / 2f, by - d * 0.26f, cx + sw / 2f, by - d * 0.26f, cx + sw / 2f, by - d * 0.10f);
+        shackle.lineTo(cx + sw / 2f, by + st * 0.2f);
+        g.draw(shackle);
+        java.awt.geom.Area body = new java.awt.geom.Area(new java.awt.geom.RoundRectangle2D.Float(bx, by, bw, bh, d * 0.10f, d * 0.10f));
+        float kr = d * 0.045f;
+        body.subtract(new java.awt.geom.Area(new java.awt.geom.Ellipse2D.Float(cx - kr, by + bh * 0.30f, kr * 2, kr * 2)));
+        body.subtract(new java.awt.geom.Area(new java.awt.geom.Rectangle2D.Float(cx - kr * 0.45f, by + bh * 0.30f + kr, kr * 0.9f, bh * 0.32f)));
+        g.fill(body);
+        g.dispose();
+    }
+
     private static class LocalVariantOption {
         final String label;
         final String description;
@@ -156,7 +191,7 @@ public class MainMenu extends JFrame implements ActionListener {
 
     private static Image loadHeaderImage(String resourcePath) {
         try (InputStream in = MainMenu.class.getResourceAsStream(resourcePath)) {
-            if (in != null) return UiTheme.themedIcon(ImageIO.read(in), resourcePath);
+            if (in != null) return ImageIO.read(in);
         } catch (IOException ignored) {
         }
         return null;
@@ -569,9 +604,9 @@ public class MainMenu extends JFrame implements ActionListener {
         cardLayout = new CardLayout();
         mainPanel = new JPanel(cardLayout);
         mainPanel.setOpaque(true);
-        mainPanel.setBackground(UiTheme.same(new Color(5, 9, 11)));
+        mainPanel.setBackground(new Color(5, 9, 11));
         Container contentPane = getContentPane();
-        contentPane.setBackground(UiTheme.same(new Color(5, 9, 11)));
+        contentPane.setBackground(new Color(5, 9, 11));
         if (contentPane instanceof JComponent) {
             ((JComponent) contentPane).setOpaque(true);
         }
@@ -705,7 +740,7 @@ public class MainMenu extends JFrame implements ActionListener {
             installStartupIntro();
         }
         // started by a theme switch: come up behind the Spinner Loader, already on Settings
-        SpinnerLoader.resumeIfSwitched(this, () -> {
+        SpinnerLoader.resumeAfterRestart(this, () -> {
             if (titleScreen != null) titleScreen.showWithoutFadeNextTime();
             showEmbeddedScreen(new SettingsScreen(MainMenu.this, MainMenu.this::returnToMenuRising), null);
         });
@@ -810,7 +845,9 @@ public class MainMenu extends JFrame implements ActionListener {
                     int tx = bx + d + 10;
                     int ty = (h + fm.getAscent() - fm.getDescent()) / 2;
                     // the bar stays dark in both themes, so the name stays light: white in dark mode
-                    g2.setColor(UiTheme.pick(new Color(246, 242, 234), Color.WHITE));
+                    g2.setColor(new Color(255, 255, 255, 160));       // a soft light edge under the name on the glass
+                    g2.drawString("Scaccomatto", tx + 1, ty + 1);
+                    g2.setColor(new Color(30, 32, 44));                // dark ink on the light glass
                     g2.drawString("Scaccomatto", tx, ty);
                     g2.dispose();
                 }
@@ -924,13 +961,13 @@ public class MainMenu extends JFrame implements ActionListener {
                 int w = getWidth(), h = getHeight();
                 float hv = hover * (1f - press * 0.35f);
                 if (hv > 0.01f) {
-                    Color base = close ? UiTheme.c(214, 64, 56) : UiTheme.c(255, 255, 255);
-                    int a = close ? Math.round(235 * hv) : Math.round(28 * hv);
+                    Color base = close ? UiTheme.c(214, 64, 56) : UiTheme.c(20, 30, 50);   // a dark wash on the light glass
+                    int a = close ? Math.round(235 * hv) : Math.round(22 * hv);
                     g2.setColor(UiTheme.raw(base.getRed(), base.getGreen(), base.getBlue(), a));
                     g2.fillRoundRect(0, 0, w, h, 12, 12);
                 }
-                Color idle = close ? UiTheme.c(236, 120, 110) : UiTheme.c(214, 210, 222);
-                Color ink = close ? blendTop(idle, Color.WHITE, hover) : blendTop(idle, Color.WHITE, hover * 0.6f);
+                Color idle = close ? UiTheme.c(214, 72, 60) : UiTheme.c(70, 74, 90);
+                Color ink = close ? blendTop(idle, Color.WHITE, hover) : blendTop(idle, UiTheme.c(20, 22, 30), hover * 0.6f);
                 g2.setColor(ink);
                 g2.setStroke(new BasicStroke(2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
                 float cx = w / 2f, cy = h / 2f;
@@ -1039,14 +1076,16 @@ public class MainMenu extends JFrame implements ActionListener {
             // soft shadow falling below the bar
             g2.setPaint(new GradientPaint(0, BAR_HEIGHT, UiTheme.c(0, 0, 0, 70), 0, BAR_HEIGHT + SHADOW, UiTheme.c(0, 0, 0, 0)));
             g2.fillRect(0, BAR_HEIGHT, w, SHADOW);
-            // dark glass
-            g2.setPaint(new GradientPaint(0, 0, UiTheme.c(22, 21, 28, 250), 0, BAR_HEIGHT, UiTheme.c(32, 30, 40, 250)));
+            // white frosted glass: see-through white, a brighter sheen over the top half, a
+            // light edge on top and a faint line under it
+            g2.setPaint(new GradientPaint(0, 0, UiTheme.c(255, 255, 255, 170), 0, BAR_HEIGHT, UiTheme.c(236, 242, 250, 135)));
             g2.fillRect(0, 0, w, BAR_HEIGHT);
-            // a faint light line along the top, and a purple glow line that fades out to both sides
-            g2.setColor(UiTheme.c(255, 255, 255, 14));
+            g2.setPaint(new GradientPaint(0, 0, UiTheme.c(255, 255, 255, 90), 0, BAR_HEIGHT * 0.55f, UiTheme.c(255, 255, 255, 0)));
+            g2.fillRect(0, 0, w, Math.round(BAR_HEIGHT * 0.55f));
+            g2.setColor(UiTheme.c(255, 255, 255, 200));
             g2.fillRect(0, 0, w, 1);
             float[] stops = {0f, 0.5f, 1f};
-            Color[] cols = {UiTheme.c(150, 110, 240, 0), UiTheme.c(150, 110, 240, 150), UiTheme.c(150, 110, 240, 0)};
+            Color[] cols = {UiTheme.c(40, 60, 90, 20), UiTheme.c(40, 60, 90, 55), UiTheme.c(40, 60, 90, 20)};
             if (w > 2) {
                 g2.setPaint(new java.awt.LinearGradientPaint(0, 0, w, 0, stops, cols));
                 g2.fillRect(0, BAR_HEIGHT - 1, w, 1);
@@ -2938,7 +2977,6 @@ public class MainMenu extends JFrame implements ActionListener {
 
         private BufferedImage frameCache;
         private long frameCacheMs = -1L;
-        private int frameTheme = -1;
 
         private BufferedImage cachedFrame(int width, int height, long ms) {
             if (frameCache == null || frameCache.getWidth() != width || frameCache.getHeight() != height) {
@@ -2948,8 +2986,7 @@ public class MainMenu extends JFrame implements ActionListener {
                         : new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
                 frameCacheMs = -1L;
             }
-            if (frameCacheMs < 0 || ms - frameCacheMs >= 40 || ms < frameCacheMs || frameTheme != UiTheme.VERSION) {
-                frameTheme = UiTheme.VERSION;
+            if (frameCacheMs < 0 || ms - frameCacheMs >= 40 || ms < frameCacheMs) {
                 Graphics2D fg = frameCache.createGraphics();
                 fg.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY);
                 LoadingScreen.paint(fg, width, height, ms, tip, completeFromMs, completeT);
@@ -3217,6 +3254,7 @@ public class MainMenu extends JFrame implements ActionListener {
             screen.putClientProperty(ESCAPE_BACK, (Runnable) this::returnToMenuRising);   // the slide's whoosh is its sound
         }
         java.awt.image.BufferedImage under = snapshot(mainPanel);
+        JComponent liveUnder = titleScreen != null && titleScreen.isShowing() ? titleScreen : null;
         showEmbeddedScreen(screen, null);
         mainPanel.validate();
         java.awt.image.BufferedImage over = snapshot(mainPanel);
@@ -3224,7 +3262,7 @@ public class MainMenu extends JFrame implements ActionListener {
         runScreenSlide(under, over, true, () -> {
             // the achievement cards appear once the screen has landed
             if (activeScreen instanceof AchievementsScreen) ((AchievementsScreen) activeScreen).replayReveal();
-        });
+        }, liveUnder);
     }
 
     /**
@@ -3239,7 +3277,7 @@ public class MainMenu extends JFrame implements ActionListener {
         mainPanel.validate();
         java.awt.image.BufferedImage under = snapshot(mainPanel);
         if (over == null || under == null) return;
-        runScreenSlide(under, over, false, null);
+        runScreenSlide(under, over, false, null, mainPanel);
     }
 
     /**
@@ -3270,6 +3308,16 @@ public class MainMenu extends JFrame implements ActionListener {
      */
     private void runScreenSlide(java.awt.image.BufferedImage under, java.awt.image.BufferedImage over,
                                 boolean dropping, Runnable done) {
+        runScreenSlide(under, over, dropping, done, null);
+    }
+
+    /**
+     * Same, but the screen underneath is drawn live from {@code liveUnder} every frame
+     * (when it's given) instead of from a picture -- so the turning menu background
+     * keeps turning while a screen slides over it.
+     */
+    private void runScreenSlide(java.awt.image.BufferedImage under, java.awt.image.BufferedImage over,
+                                boolean dropping, Runnable done, JComponent liveUnder) {
         SoundManager.playScreenSlide(dropping);
         JLayeredPane layers = getLayeredPane();
         Rectangle area = SwingUtilities.convertRectangle(mainPanel.getParent(), mainPanel.getBounds(), layers);
@@ -3286,7 +3334,17 @@ public class MainMenu extends JFrame implements ActionListener {
             @Override protected void paintComponent(Graphics g) {
                 int w = getWidth(), h = getHeight();
                 int y = Math.round(-h * (1f - pos[0]));
-                g.drawImage(under, 0, 0, null);
+                if (liveUnder != null && liveUnder.getWidth() > 0 && y + h > 0) {
+                    Graphics2D ug = (Graphics2D) g.create();
+                    Point p = SwingUtilities.convertPoint(liveUnder, 0, 0, mainPanel);
+                    ug.clipRect(0, Math.max(0, y + h), w, h);   // only the part not covered
+                    ug.translate(p.x, p.y);
+                    ug.clipRect(0, 0, liveUnder.getWidth(), liveUnder.getHeight());
+                    liveUnder.paint(ug);
+                    ug.dispose();
+                } else {
+                    g.drawImage(under, 0, 0, null);
+                }
                 if (y + h < h) g.drawImage(shadow, 0, y + h, w, shadowH, null);
                 g.drawImage(over, 0, y, null);
                 // push the frame to the screen now (keeps motion smooth on Linux)
@@ -4203,7 +4261,7 @@ public class MainMenu extends JFrame implements ActionListener {
         mainPanel.validate();
         java.awt.image.BufferedImage under = snapshot(mainPanel);
         if (over == null || under == null) return;
-        runScreenSlide(under, over, false, null);
+        runScreenSlide(under, over, false, null, mainPanel);
     }
 
     /**
@@ -4837,7 +4895,7 @@ public class MainMenu extends JFrame implements ActionListener {
                 "and somewhere around move thirty you notice every one of your pieces is standing on the wrong square. " +
                 "She reads endgame books on holiday. She also keeps a notebook of everyone she's beaten. You're about to be in it.";
         }
-        return "Levi doesn't so much play chess as narrate your downfall while it happens. " +
+        return "Grandmother Levi doesn't so much play chess as narrate your downfall while it happens. " +
             "He knows his openings twenty moves deep, sees the whole board before you've picked up a piece, " +
             "and has a different sigh for every kind of blunder. " +
             "Nobody knows exactly how strong he is, because the engine can't keep up with him yet. When it can, he'll be waiting.";
@@ -5115,6 +5173,11 @@ public class MainMenu extends JFrame implements ActionListener {
                         float tagW = SoonBadge.width(g2, tagH);
                         SoonBadge.paintCentred(g2, inset + w - tagW / 2f - 12 * hRatio, inset + tagH / 2f + 10 * hRatio,
                                 tagH, UiTheme.c(Color.WHITE));
+                    }
+                    // a locked card (Levi): a small lock in the top-right corner
+                    if (Boolean.TRUE.equals(getClientProperty("lock_badge"))) {
+                        float d = 34 * hRatio;
+                        paintLockBadge(g2, inset + w - d / 2f - 14 * hRatio, inset + d / 2f + 12 * hRatio, d);
                     }
                     g2.dispose();
                     return;
@@ -5492,7 +5555,16 @@ public class MainMenu extends JFrame implements ActionListener {
                 // transform, scoped to just the glyph draw below -- the
                 // shadow/fill/border circle above is unaffected, same
                 // scoping as createIconRoundButton.
-                if (EYE_ICON != null) {
+                if (true) {
+                    // a cute drawn eye: a soft almond with three little lashes, a big round
+                    // iris and two sparkles (it used to be the eye.png bitmap)
+                    int cxe = x + d / 2, cye = y + d / 2;
+                    Graphics2D eg = (Graphics2D) g2.create();
+                    eg.translate(cxe, cye);
+                    eg.scale(iconScale, iconScale);
+                    paintCuteEye(eg, d * 0.62f, glyphColor);
+                    eg.dispose();
+                } else if (EYE_ICON != null) {
                     // Slightly bigger than the back/play circles' own
                     // 0.5*d icon scale, per "make this eye bigger
                     // slightly" -- scoped to just this button since
@@ -5523,6 +5595,40 @@ public class MainMenu extends JFrame implements ActionListener {
         button.setForeground(glyphColor);
         button.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
         return button;
+    }
+
+    /** A cute eye centred on (0, 0), {@code w} wide, in {@code ink}. */
+    static void paintCuteEye(Graphics2D g, float w, Color ink) {
+        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+        g.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE);
+        float hw = w / 2f, hh = w * 0.30f, sw = Math.max(1.5f, w * 0.085f);
+        // the almond: two soft curves meeting at rounded corners
+        java.awt.geom.Path2D.Float lid = new java.awt.geom.Path2D.Float();
+        lid.moveTo(-hw, w * 0.03f);
+        lid.curveTo(-hw * 0.55f, -hh * 1.25f, hw * 0.55f, -hh * 1.25f, hw, w * 0.03f);
+        lid.curveTo(hw * 0.55f, hh * 1.18f, -hw * 0.55f, hh * 1.18f, -hw, w * 0.03f);
+        lid.closePath();
+        g.setColor(ink);
+        g.setStroke(new BasicStroke(sw, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+        g.draw(lid);
+        // three little lashes on top
+        float lashBase = -hh * 0.93f;
+        for (int i = -1; i <= 1; i++) {
+            double a = Math.toRadians(-90 + i * 30);
+            float bx = i * hw * 0.42f, by = lashBase + Math.abs(i) * hh * 0.18f;
+            float len = w * 0.13f;
+            g.draw(new java.awt.geom.Line2D.Float(bx, by, bx + (float) Math.cos(a) * len, by + (float) Math.sin(a) * len));
+        }
+        // the big round iris, clipped to the eye, with two sparkles
+        Shape keep = g.getClip();
+        g.clip(lid);
+        float r = w * 0.235f;
+        g.fill(new java.awt.geom.Ellipse2D.Float(-r, -r + w * 0.02f, r * 2, r * 2));
+        g.setClip(keep);
+        g.setColor(Color.WHITE);
+        float s1 = r * 0.42f, s2 = r * 0.2f;
+        g.fill(new java.awt.geom.Ellipse2D.Float(r * 0.05f, -r * 0.62f, s1, s1));
+        g.fill(new java.awt.geom.Ellipse2D.Float(-r * 0.55f, r * 0.25f, s2, s2));
     }
 
     // ARROW_ICON is a solid near-black glyph-on-transparent bitmap.
@@ -5688,7 +5794,7 @@ public class MainMenu extends JFrame implements ActionListener {
                 // elliptical sweep. See that method's own comment.
                 int arc = Math.min(w, h);
                 g2.fillRoundRect(x, y, w, h, arc, arc);
-                g2.setColor(UiTheme.pick(new Color(245, 215, 150), UiTheme.ACCENT_HI));
+                g2.setColor(new Color(245, 215, 150));
                 g2.drawRoundRect(x, y, w - 1, h - 1, arc, arc);
                 g2.dispose();
             }

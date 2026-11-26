@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.function.Consumer;
 import java.util.function.IntConsumer;
 import java.util.function.Supplier;
+import com.scaccomatto.logic.ChessBot;
 
 /**
  * The app's Settings, opened from the gear on the main menu. Cream "Classic" look like
@@ -130,6 +131,7 @@ public class SettingsScreen extends JPanel {
         g2.setPaint(new GradientPaint(0, 0, BG_TOP, 0, getHeight(), BG_BOTTOM));
         g2.fillRect(0, 0, getWidth(), getHeight());
         g2.dispose();
+        MenuBackdrop.paintStill(this, g);       // the menu picture, still and softly blurred
     }
 
     private void goBack() {
@@ -1623,7 +1625,7 @@ public class SettingsScreen extends JPanel {
                     press = false;
                     repaint();
                     if (fire) {
-                        if (!silent) SoundManager.playExtraSound("tap.wav");
+                        if (!silent) SoundManager.playExtraSound(SoundManager.clickFor(text));   // Cancel sounds like Back
                         if (action != null) action.run();
                     }
                 }
@@ -1709,15 +1711,6 @@ public class SettingsScreen extends JPanel {
             case GENERAL: {
                 rows.add(soonRow("Language", "English for now -- more languages later",
                         new Dropdown(new String[]{"English"}, 0, null, null)));
-                String[] themes = {"light", "dark"};
-                Segmented[] themePick = new Segmented[1];
-                themePick[0] = new Segmented(new String[]{"Light", "Dark"},
-                        UiTheme.DARK ? 1 : 0, null,
-                        i -> {
-                            AppSettings.setStr("theme", themes[i]);
-                            SwingUtilities.invokeLater(() -> switchTheme(themes[i]));
-                        });
-                rows.add(new Row("Theme", "Light or dark", themePick[0], false));
                 rows.add(toggleRow("Confirm before quitting", "Ask before the app closes",
                         AppSettings.confirmQuit(), v -> AppSettings.setBool("confirmQuit", v)));
                 rows.add(section("Reset"));
@@ -1783,7 +1776,7 @@ public class SettingsScreen extends JPanel {
                 }
                 rows.add(new Row("Board theme", null, themeDd, false));
                 rows.add(new Row("Piece set", null,
-                        new Dropdown(Piece.SETS, Math.max(0, indexOf(Piece.SETS, AppSettings.pieceSet())), null, i -> {
+                        new Dropdown(Piece.SETS, Math.max(0, indexOf(Piece.SETS, AppSettings.pieceSet())), Piece.lockedMask(), i -> {
                             // once the list has tucked away, the old pieces crossfade into the new ones
                             PieceSetFade.switchTo(Piece.SETS[i], () -> {
                                 PieceArt.clear();
@@ -1933,7 +1926,7 @@ public class SettingsScreen extends JPanel {
                 rows.add(new Row("Account", who, signedIn
                         ? new PillButton("Sign out", PillButton.Kind.SECONDARY, this::confirmSignOut)
                         : new PillButton("Log in", PillButton.Kind.PRIMARY, () -> {
-                            AccountPopup.show(host);
+                            AccountPopup.show(host, false);   // from Settings: no win-rate count-up
                             rebuildCurrent();
                         }), false));
                 boolean accounts = AccountPopup.accountsAvailable();
@@ -2152,18 +2145,6 @@ public class SettingsScreen extends JPanel {
         rebuildCurrent();
     }
 
-    /** Light / Dark switch, live: the old look fades into the new one, no restart. */
-    private void switchTheme(String choice) {
-        boolean dark = UiTheme.darkFor(choice);
-        if (dark == UiTheme.DARK) return;
-        pictures.clear();                    // page pictures drawn in the old look
-        Window w = SwingUtilities.getWindowAncestor(this);
-        // a loading cover in the current look fades in, crossfades to the new look, the
-        // switch happens under it, and it fades away onto the app in its new look
-        if (w instanceof JFrame) SpinnerLoader.coverWhileSwitching((JFrame) w, UiTheme.DARK, dark, () -> UiTheme.setDark(dark));
-        else UiTheme.setDark(dark);
-    }
-
     /** Delete account: confirm with the password (or the username, for Google accounts). */
     private void confirmDeleteAccount() {
         AccountApiClient.Session session = AccountSession.get();
@@ -2351,7 +2332,7 @@ public class SettingsScreen extends JPanel {
     private void runThenRestart(StorageJob job, String failTitle) {
         JFrame f = frame();
         if (f == null) return;
-        SpinnerLoader cover = SpinnerLoader.show(f, UiTheme.DARK);
+        SpinnerLoader cover = SpinnerLoader.show(f);
         Thread t = new Thread(() -> {
             try {
                 job.run();

@@ -866,7 +866,6 @@ public class ModeSelectScreen extends JPanel {
     }
 
     private java.awt.image.BufferedImage bgPicture, wordmarkPicture;
-    private int bgTheme = -1;
     /** Where the wordmark was last drawn (x and width), so a frame can repaint just that column. */
     private int lastWordmarkX = -1, lastWordmarkW;
 
@@ -911,7 +910,7 @@ public class ModeSelectScreen extends JPanel {
 
     private static Image loadImage(String resourcePath) {
         try (InputStream in = ModeSelectScreen.class.getResourceAsStream(resourcePath)) {
-            if (in != null) return UiTheme.themedIcon(ImageIO.read(in), resourcePath);
+            if (in != null) return ImageIO.read(in);
         } catch (IOException ignored) {
         }
         return null;
@@ -1144,8 +1143,7 @@ public class ModeSelectScreen extends JPanel {
         int w = getWidth();
         int h = getHeight();
 
-        if (bgPicture == null || bgPicture.getWidth() != w || bgPicture.getHeight() != h || bgTheme != UiTheme.VERSION) {
-            bgTheme = UiTheme.VERSION;
+        if (bgPicture == null || bgPicture.getWidth() != w || bgPicture.getHeight() != h) {
             bgPicture = SmoothFade.gradient(w, h, BG_TOP, BG_BOTTOM, getGraphicsConfiguration());
         }
         g2.drawImage(bgPicture, 0, 0, null);
@@ -1243,13 +1241,11 @@ public class ModeSelectScreen extends JPanel {
     }
 
     private static void drawOutlinedText(Graphics2D g2, String text, int x, int y) {
-        if (!UiTheme.DARK) {
-            g2.setColor(Color.WHITE);
-            int[] ox = {-1, 0, 1, -1, 1, -1, 0, 1};
-            int[] oy = {-1, -1, -1, 0, 0, 1, 1, 1};
-            for (int i = 0; i < ox.length; i++) {
-                g2.drawString(text, x + ox[i], y + oy[i]);
-            }
+        g2.setColor(Color.WHITE);
+        int[] ox = {-1, 0, 1, -1, 1, -1, 0, 1};
+        int[] oy = {-1, -1, -1, 0, 0, 1, 1, 1};
+        for (int i = 0; i < ox.length; i++) {
+            g2.drawString(text, x + ox[i], y + oy[i]);
         }
         g2.setColor(UiTheme.c(35, 30, 20));
         g2.drawString(text, x, y);
@@ -1625,15 +1621,12 @@ public class ModeSelectScreen extends JPanel {
         }
 
         private static void drawOutlinedText(Graphics2D g2, String text, int x, int y) {
-            // Light: dark text with a white halo. Dark: the halo would blur light text
-            // into a grey smudge, so it's just clean light text.
-            if (!UiTheme.DARK) {
-                g2.setColor(Color.WHITE);
-                int[] ox = {-1, 0, 1, -1, 1, -1, 0, 1};
-                int[] oy = {-1, -1, -1, 0, 0, 1, 1, 1};
-                for (int i = 0; i < ox.length; i++) {
-                    g2.drawString(text, x + ox[i], y + oy[i]);
-                }
+            // dark text with a white halo
+            g2.setColor(Color.WHITE);
+            int[] ox = {-1, 0, 1, -1, 1, -1, 0, 1};
+            int[] oy = {-1, -1, -1, 0, 0, 1, 1, 1};
+            for (int i = 0; i < ox.length; i++) {
+                g2.drawString(text, x + ox[i], y + oy[i]);
             }
             g2.setColor(UiTheme.c(35, 30, 20));
             g2.drawString(text, x, y);

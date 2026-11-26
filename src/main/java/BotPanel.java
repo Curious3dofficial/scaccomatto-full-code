@@ -11,6 +11,7 @@ import java.io.File;
 import java.io.IOException;
 import java.net.URL;
 import javax.imageio.ImageIO;
+import com.scaccomatto.logic.ChessBot;
 
 /**
  * The right-side bot list on the "Play Against Bot" screen -- a scrollable
@@ -286,6 +287,7 @@ public class BotPanel extends JPanel {
         }
 
         if (locked) {
+            card.putClientProperty("lock_badge", Boolean.TRUE);     // the small lock, top-right
             // Shown so the ladder is visible, but not selectable. Letting someone play a
             // bot labelled 3200 against an engine that tops out far below it would just
             // be a mislabelled game. Per "design a custom screen, nice and cute, smooth
@@ -440,7 +442,52 @@ public class BotPanel extends JPanel {
      * card's own drop shadow, per "instead of darkening the whole screen
      * behind, just add a shadow effect of the popup".
      */
+    private static boolean lockedCardOpen;
+
+    /**
+     * The locked bot's card, now the same popup as every other one in the app (same card,
+     * same open and close effect): the portrait with its lock, the name, and why it's locked.
+     */
     private static void showLockedOpponentPopup(Component owner, BufferedImage portrait,
+            String botName, int botElo, int engineElo) {
+        if (lockedCardOpen) return;
+        lockedCardOpen = true;
+        try {
+            JComponent face = new JComponent() {
+                @Override protected void paintComponent(Graphics g0) {
+                    Graphics2D g = (Graphics2D) g0.create();
+                    g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                    g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC);
+                    int d = Math.min(getWidth(), getHeight()) - 8;
+                    int x = (getWidth() - d) / 2, y = 2;
+                    RoundRectangle2D box = new RoundRectangle2D.Float(x, y, d, d, d * 0.22f, d * 0.22f);
+                    g.setColor(new Color(150, 110, 220));
+                    g.fill(box);
+                    if (portrait != null) {
+                        Shape old = g.getClip();
+                        float in = d * 0.035f;
+                        g.clip(new RoundRectangle2D.Float(x + in, y + in, d - 2 * in, d - 2 * in, d * 0.18f, d * 0.18f));
+                        g.drawImage(portrait, Math.round(x + in), Math.round(y + in), Math.round(d - 2 * in), Math.round(d - 2 * in), null);
+                        g.setClip(old);
+                    }
+                    float b = d * 0.34f;
+                    MainMenu.paintLockBadge(g, x + d - b * 0.30f, y + d - b * 0.30f, b);
+                    g.dispose();
+                }
+            };
+            face.setPreferredSize(new Dimension(190, 190));
+            String message = "ELO " + botElo + " \u00B7 Locked\nToo strong for our engine right now. "
+                    + "This one unlocks as the engine gets stronger!";
+            BigPopup.show(owner, BigPopup.Tone.PRIMARY, BigPopup.Icon.NONE, botName, message, face,
+                    new String[]{"Got it"}, 0, 0);
+        } finally {
+            lockedCardOpen = false;
+        }
+    }
+
+    /** The old hand-made card (kept for reference; the popup above replaced it). */
+    @SuppressWarnings("unused")
+    private static void showLockedOpponentPopupOld(Component owner, BufferedImage portrait,
             String botName, int botElo, int engineElo) {
         if (currentLockedPopup != null && currentLockedPopup.isVisible()) return;
         SoundManager.playExtraSound("tap.wav");
@@ -769,9 +816,7 @@ public class BotPanel extends JPanel {
             // bot) in plain, friendly words instead.
             int bodyWidth = CARD_W - 136;
             JLabel body = new JLabel("<html><div style='text-align:center; width:" + bodyWidth + "px;'>"
-                    + "Looks like you're a bit early here — " + botName + " is rated higher than our "
-                    + "engine can currently handle. Keep an eye out, this one unlocks as the engine "
-                    + "gets stronger!</div></html>");
+                    + Edition.botLockedText(botName) + "</div></html>");
             body.setFont(UiFonts.subtext(30f));
             body.setForeground(UiTheme.c(90, 80, 66));
             body.setAlignmentX(Component.CENTER_ALIGNMENT);
@@ -927,9 +972,9 @@ public class BotPanel extends JPanel {
                     // treatment, per "use light navy blue chade for the button (navy
                     // blue when hovered)" -- a touch deeper still while actually
                     // pressed, same three-state shape the gold version used.
-                    Color base = UiTheme.pick(new Color(91, 124, 173), UiTheme.ACCENT);
-                    Color hoverColor = UiTheme.pick(new Color(47, 76, 124), UiTheme.ACCENT_DEEP);
-                    Color pressedColor = UiTheme.pick(new Color(34, 58, 97), new Color(0x5E, 0x00, 0x94));
+                    Color base = new Color(91, 124, 173);
+                    Color hoverColor = new Color(47, 76, 124);
+                    Color pressedColor = new Color(34, 58, 97);
                     Color fill = pressed ? pressedColor : blendColor(base, hoverColor, hoverProgress);
                     g2.setColor(fill);
                     // Same subtle corner radius as the Lessons popup's "GOT IT"

@@ -758,7 +758,7 @@ final class BookView extends JComponent {
     protected void paintComponent(Graphics g0) {
         Graphics2D g = (Graphics2D) g0.create();
         // the app behind goes dim
-        g.setColor(new Color(0, 0, 0, Math.round((UiTheme.DARK ? 150 : 115) * dim)));
+        g.setColor(new Color(0, 0, 0, Math.round(115 * dim)));
         g.fillRect(0, 0, getWidth(), getHeight());
         if (pages.isEmpty() || bookAlpha <= 0f) { g.dispose(); return; }
         if (still != null && front != null) {

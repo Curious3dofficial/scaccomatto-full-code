@@ -6,6 +6,7 @@ import java.awt.image.BufferedImage;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.function.Consumer;
+import com.scaccomatto.logic.MoveExplainer;
 
 /**
  * "Set up a position" for the analysis board: an editable board (drag pieces on from the

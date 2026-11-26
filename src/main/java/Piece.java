@@ -20,6 +20,22 @@ public abstract class Piece {
     static final String[] SETS = {"Classic", "Neo", "Minimal", "Chessnut", "Spatial", "Papercut", "Cburnett", "Eyes", "Skulls", "Prmi"};
     private static volatile String loadedSet = "Classic";
 
+    /** Greyed out in the piece-set lists for now: these are headed for the Scaccomatto marketplace. */
+    static final String[] LOCKED_SETS = {"Eyes", "Skulls", "Prmi"};
+
+    static boolean isLockedSet(String set) {
+        if (set == null) return false;
+        for (String s : LOCKED_SETS) if (s.equalsIgnoreCase(set)) return true;
+        return false;
+    }
+
+    /** For the dropdowns: which entries of {@link #SETS} are greyed out. */
+    static boolean[] lockedMask() {
+        boolean[] m = new boolean[SETS.length];
+        for (int i = 0; i < SETS.length; i++) m[i] = isLockedSet(SETS[i]);
+        return m;
+    }
+
     static {
         loadSet(currentSetName());          // after SETS / loadedSet exist
     }
@@ -37,12 +53,23 @@ public abstract class Piece {
     /** The current set's name ("Classic", "Neo", "Minimal", "Chessnut"...). */
     static String setName() { return loadedSet; }
 
+    /**
+     * Makes sure the pictures in use are the set chosen in Settings. Boards call this as
+     * they draw, so a board can never show a different set from the one Settings names.
+     */
+    static void ensureCurrent() {
+        String want = currentSetName();
+        String known = "Classic";
+        if (want != null) for (String s : SETS) if (s.equalsIgnoreCase(want)) known = s;
+        if (!known.equals(loadedSet)) loadSet(known);
+    }
+
     /** Switches every board to another piece set (missing pictures fall back to Classic). */
     static synchronized void loadSet(String set) {
         if (set == null) set = "Classic";
         boolean known = false;
         for (String s : SETS) if (s.equalsIgnoreCase(set)) { set = s; known = true; }
-        if (!known) set = "Classic";
+        if (!known || isLockedSet(set)) set = "Classic";     // (a greyed-out set falls back to Classic)
         String[] names = {"k", "q", "r", "b", "n", "p"};
         BufferedImage[][] fresh = new BufferedImage[2][6];
         for (int c = 0; c < 2; c++) {
@@ -137,6 +164,14 @@ public abstract class Piece {
 
     public void setZoglin(boolean zoglin) {
         this.zoglin = zoglin;
+    }
+
+    /**
+     * The current piece set's picture of a piece: {@code index} as in the piece classes
+     * (0 king, 1 queen, 2 rook, 3 bishop, 4 knight, 5 pawn). Null if it didn't load.
+     */
+    static BufferedImage image(boolean white, int index) {
+        return pieceImages[white ? 1 : 0][index];
     }
 
     public void draw(Graphics g, int x, int y) {

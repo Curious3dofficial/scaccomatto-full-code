@@ -28,7 +28,7 @@ import java.awt.geom.RoundRectangle2D;
  * Shown on whichever window currently has focus (see Main.java's global
  * "M" key dispatcher), added into that window's own JLayeredPane at
  * DRAG_LAYER -- the same pattern ChessGame/Board already use for their
- * own transient overlays (spell travel, fireballs) -- rather than the
+ * own transient overlays -- rather than the
  * glass pane, which MainMenu/AnalysisGame/Board already drive themselves
  * for their own overlays and screen transitions.
  */

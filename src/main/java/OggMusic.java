@@ -19,7 +19,7 @@ import java.util.concurrent.ConcurrentHashMap;
 /**
  * The menu music ships as small .ogg files (a sixth of the size of .wav) but Java can only
  * play plain .wav. So each track is turned back into a .wav once, in the background, and
- * kept in ~/.scaccomatto/music; after that it plays exactly as before.
+ * kept in ~/.scaccomatto/music (or ~/.scaccomatto-free); after that it plays exactly as before.
  *
  * <p>Decoding uses JOrbis (LGPL, from JCraft).
  */

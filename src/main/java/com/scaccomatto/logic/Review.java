@@ -1,3 +1,5 @@
+package com.scaccomatto.logic;
+
 import java.io.*;
 import java.util.*;
 
@@ -288,7 +290,7 @@ public class Review {
          */
         public final double    winPercentWhite;
 
-        MoveResult(String move, MoveClass cls, String scoreAfter,
+        public MoveResult(String move, MoveClass cls, String scoreAfter,
                    double accuracy, String bestMove, double winPercentWhite) {
             this.move             = move;
             this.classification   = cls;
@@ -321,11 +323,11 @@ public class Review {
         /** True when the game started with Black to move (a set-up position). */
         public final boolean          blackFirst;
 
-        GameSummary(List<MoveResult> moves, double white, double black) {
+        public GameSummary(List<MoveResult> moves, double white, double black) {
             this(moves, white, black, false);
         }
 
-        GameSummary(List<MoveResult> moves, double white, double black, boolean blackFirst) {
+        public GameSummary(List<MoveResult> moves, double white, double black, boolean blackFirst) {
             this.moves         = moves;
             this.whiteAccuracy = white;
             this.blackAccuracy = black;
@@ -648,7 +650,7 @@ public class Review {
     }
 
     /** The side-to-move field of a FEN ("w" unless it says "b"). */
-    static boolean whiteToMove(String fen) {
+    public static boolean whiteToMove(String fen) {
         if (fen == null) return true;
         String[] f = fen.trim().split("\\s+");
         return f.length < 2 || !f[1].equals("b");
@@ -909,18 +911,18 @@ public class Review {
     // =========================================================================
 
     private static class PVLine {
-        final double  score;    // centipawns, always White's POV in UCI
-        final boolean isMate;
-        final String  bestMove;
+        public final double  score;    // centipawns, always White's POV in UCI
+        public final boolean isMate;
+        public final String  bestMove;
         /**
          * The rest of this line, in UCI, after {@link #bestMove}. Used by {@link
          * #isGenuineSacrifice} as a stand-in for a dedicated quiescence search --
          * see that method's doc for why replaying it out is legitimate rather
          * than a shortcut.
          */
-        final String  continuation;
+        public final String  continuation;
 
-        PVLine(int pvIndex, double score, boolean isMate, String bestMove, String continuation) {
+        public PVLine(int pvIndex, double score, boolean isMate, String bestMove, String continuation) {
             this.score        = score;
             this.isMate       = isMate;
             this.bestMove     = bestMove;
