@@ -32,6 +32,39 @@ abstract class ChessGameOnline extends ChessGameSpells {
         recordTerminalResult("Resign", "You resigned. " + winner + " wins.");
     }
 
+    /**
+     * A rated game is under way (called on every move, ours and theirs): from the first one,
+     * quitting counts as a loss -- see RatedGuard.
+     */
+    void noteRatedGame() {
+        if (ratedCode != null || !onlineMode || spectateMode || gameOver || networkManager == null) return;
+        if (!networkManager.isRated()) return;
+        captureOpponentInfo();
+        ratedCode = RatedGuard.started(networkManager, knownOpponentRating);
+    }
+
+    /**
+     * The two players have different versions of the game: it can't be played (the two
+     * might not understand each other). Ends here, unrated, and says who needs to update.
+     */
+    void onVersionMismatch(String theirs) {
+        if (gameOver || spectateMode) return;
+        setGameOverState();
+        if (board != null) board.setInputEnabled(false);
+        if (ratedCode != null) RatedGuard.settled(ratedCode);      // doesn't count for anyone
+        ratedCode = null;
+        NetworkManager n = networkManager;
+        networkManager = null;
+        if (n != null) n.close();
+        boolean weAreOlder = AppVersion.isNewer(theirs);
+        showGamePopup("Different versions", weAreOlder
+                ? "Your opponent has Scaccomatto " + theirs + " and you have " + AppVersion.CURRENT
+                        + ". Update to the new version to play them."
+                : "Your opponent has an older version of Scaccomatto (" + theirs + "). They need to update "
+                        + "before you can play each other.");
+        returnToMenuWithCurtain();
+    }
+
     void captureOpponentInfo() {
         if (networkManager == null) return;
         if (networkManager.getOpponentRating() != null) knownOpponentRating = networkManager.getOpponentRating();
@@ -89,7 +122,7 @@ abstract class ChessGameOnline extends ChessGameSpells {
             networkManager.sendRematchDecline();
             return;
         }
-        rematchPopup = GameDialogs.rematchOfferPopup(dialogAnchor(), () -> {
+        rematchPopup = GameDialogs.rematchOfferPopup(dialogAnchor(), opponentNameOr("Your opponent"), safeOpponentPicture(), () -> {
             if (networkManager == null) return;
             rematchRequested = true;
             if (openResultWindow != null) openResultWindow.setRematchWaiting(true);
@@ -195,6 +228,32 @@ abstract class ChessGameOnline extends ChessGameSpells {
         void chatEvent(String text) {
             if (chatPanel != null) chatPanel.event(text);
         }
+
+        // ── punishments given during the game show in the chat, on both sides ──
+        private final java.util.Set<String> sanctionsAnnounced = new java.util.HashSet<>();
+        private final long sanctionsSince = System.currentTimeMillis() - 5000;
+        final Runnable sanctionWatcher = this::announceNewSanctions;
+
+        /** A punishment of ours arrived during this game: "You've been muted for 1 hour" here, and the same to them. */
+        void announceNewSanctions() {
+            if (!onlineMode || spectateMode) return;
+            for (Sanctions.Sanction s : Sanctions.myHistory()) {
+                if (s.start < sanctionsSince || !sanctionsAnnounced.add(s.id)) continue;
+                long dur = s.kind == Offense.Kind.WARNING ? 0 : s.until >= Sanctions.PERMANENT ? -1 : s.until - s.start;
+                String line = Sanctions.chatLine(s.kind, dur < 0 ? Sanctions.PERMANENT : dur);
+                if (line == null) continue;
+                chatEvent("You " + line.replaceFirst("^has been", "have been"));
+                if (networkManager != null) networkManager.sendSanctionNotice(s.kind.name(), dur);
+            }
+        }
+
+        /** The other player was punished during the game: "Jessicahh has been muted for 1 hour". */
+        void onOpponentSanction(String kind, long durationMs) {
+            Offense.Kind k;
+            try { k = Offense.Kind.valueOf(kind); } catch (Exception e) { return; }
+            String line = Sanctions.chatLine(k, durationMs < 0 ? Sanctions.PERMANENT : durationMs);
+            if (line != null) chatEvent(opponentNameOr("Your opponent") + " " + line);
+        }
         
         
         
@@ -211,6 +270,7 @@ abstract class ChessGameOnline extends ChessGameSpells {
 
         // Called by NetworkManager listener when remote move arrives
         public void onRemoteMove(int fr, int fc, int tr, int tc, String promotion) {
+            noteRatedGame();
             if (board != null) {
                 applyingRemoteNetworkEvent = true;
                 try {
@@ -415,6 +475,15 @@ abstract class ChessGameOnline extends ChessGameSpells {
      * if they have none). If asking fails (slow or dropped connection) it keeps trying,
      * a little less often each time, instead of giving up after a few seconds.
      */
+    /** The opponent's picture, or null (the initial is drawn instead). */
+    java.awt.image.BufferedImage safeOpponentPicture() {
+        try {
+            return opponentPicture();
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
     java.awt.image.BufferedImage opponentPicture() {
         if (AppSettings.focusMode() && !spectateMode) return null;   // focus mode: just the "A" of Anonymous
         String current = networkManager == null ? null : networkManager.opponentUid();

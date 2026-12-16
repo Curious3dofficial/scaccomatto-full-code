@@ -10,7 +10,7 @@
 final class AppVersion {
     private AppVersion() { }
 
-    static final String CURRENT = "1.2.1";
+    static final String CURRENT = "1.3.0";
 
     /** Whether {@code other} ("1.2.3") is a later version than this one. Junk counts as not newer. */
     static boolean isNewer(String other) {

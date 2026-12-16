@@ -1,3 +1,25 @@
+# Scaccomatto 1.3.0
+
+**New in 1.3.0**
+- Challenge a friend from your friends list: pick the mode on the left and the clock on the right, and the challenge goes out straight away.
+- Busy in a game when a challenge comes in? Press Schedule and the game starts by itself as soon as yours is over.
+- If a friend cancels their challenge, the button turns into a red Cancelled instead of staying there.
+- New wooden move, capture and check sounds, a new game-over sound, and matching check sounds for the Classic and Minimal piece sets. Checkmate now sounds like a check followed by the end of the game.
+- The window at the end of a game opens quietly.
+- Usernames are 4 to 12 characters, start with a letter, and can use letters, numbers, - and _. Whatever you type turns lowercase as you go.
+- Every box now tells you exactly what's wrong with what you typed, right next to it.
+- Names with swear words, or names that pretend to be staff, can't be used.
+- The chat stops swear words, links and spam before they're sent, and hides them if someone else tries.
+- Mutes and bans: a ban only closes Join Game, so private games and friends' challenges still work. You'll see why, and for how long.
+- Quitting a rated game counts as a loss, even if you close the game.
+- You can't be matched against your own account, or report yourself.
+- If someone is muted or banned during a game, both players see it in the chat.
+- When a new version comes out, the game asks you to update before you can carry on.
+
+**Fixed**
+- Popups like a friend's challenge sometimes opened as a separate window instead of inside the game.
+- The reconnect countdown could stop counting in an online game.
+
 # Scaccomatto 1.2.1
 
 **New in 1.2.1**
@@ -11,6 +33,8 @@
 - Your win rate bar counts up smoothly, and only when you open your account from the main screen.
 - A frosted-glass title bar and friendlier settings and eye icons.
 - The Eyes, Skulls and Prmi piece sets are taking a short break. They'll be back soon.
+- Making an account now sends a 6-digit code to your email instead of a link: just type it into the game.
+- Internet games now need an account, so everyone you meet online has a name and a rating.
 
 **Fixed**
 - En passant was sometimes allowed when it left your own king in check.

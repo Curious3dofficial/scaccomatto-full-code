@@ -10,6 +10,7 @@ import java.awt.geom.RoundRectangle2D;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.concurrent.ThreadLocalRandom;
 
 // Retheme to the cream "Board Room" visual system -- the same exact build
@@ -272,7 +273,18 @@ public class OnlinePanel extends JPanel {
         setScrollbarAlpha(lobbyScroll, 0f);
 
         Entrance.begin();   // a click from here on plays the rest of the entrance 3x as fast
+        entranceRunning = true;
         entranceDelayTimer = Entrance.after(ENTRANCE_DELAY_MS, e -> playEntrance());
+    }
+
+    private boolean entranceRunning;
+    private Runnable afterEntrance;
+
+    /** Runs once the screen's entrance animation has finished (straight away if it has). */
+    void whenEntranceDone(Runnable r) {
+        if (r == null) return;
+        if (!entranceRunning) { r.run(); return; }
+        afterEntrance = r;
     }
 
     private void setTilesHidden(boolean hidden) {
@@ -368,6 +380,10 @@ public class OnlinePanel extends JPanel {
 
             if (done) {
                 ((Timer) e.getSource()).stop();
+                entranceRunning = false;
+                Runnable after = afterEntrance;
+                afterEntrance = null;
+                if (after != null) SwingUtilities.invokeLater(after);
                 for (JButton card : listCards) SmoothFade.unfreeze(card);
                 unfreezeRightTiles();
                 if (variantList != null) {
@@ -960,6 +976,7 @@ public class OnlinePanel extends JPanel {
         ConnectionField codeField = new ConnectionField(
                 "", ConnectionField.ICON_CODE, 1f);
         constrainToLobbyCode(codeField);
+        FieldCheck.attach(codeField, null, t -> t.length() < 6 ? "Game codes have 6 letters" : null);
         codeField.setPreferredSize(new Dimension(contentWidth, 54));
         codeField.setMaximumSize(new Dimension(Integer.MAX_VALUE, 54));
         codeField.setAlignmentX(Component.LEFT_ALIGNMENT);
@@ -1024,6 +1041,8 @@ public class OnlinePanel extends JPanel {
         });
         joinGameHeader.setShowChevron(false);
         matchmakingHeader = joinGameHeader;
+        refreshBanLock();
+        Sanctions.onChange(this::refreshBanLock);
         // the countdown ran out: stop, just like tapping Searching
         joinGameHeader.onSearchTimeout = () -> {
             if (!matchmaking) return;
@@ -1034,6 +1053,11 @@ public class OnlinePanel extends JPanel {
         // variant + time control and join it -- or, if there isn't one,
         // open one and wait for someone else to find it. Tap again to stop.
         joinGameHeader.addActionListener(event -> {
+            // banned from Join Game: the tile is locked; tapping it says why and for how long
+            if (!matchmaking && Sanctions.searchBannedUntil() > 0) {
+                SanctionPanel.showBan(SwingUtilities.getWindowAncestor(this));
+                return;
+            }
             if (matchmaking) {
                 stopMatchmaking();
             } else {
@@ -1430,6 +1454,7 @@ public class OnlinePanel extends JPanel {
     private final java.util.Set<String> failedMatchCodes = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     private void startMatchmaking() {
+        if (ScheduledGame.blocksOtherGames(this)) return;      // a game is scheduled: that one first
         // a new search (not a retry while one is running): every game may be tried again
         if (!matchmaking) failedMatchCodes.clear();
         closeCurrentConnection();
@@ -1447,6 +1472,13 @@ public class OnlinePanel extends JPanel {
         Thread t = new Thread(() -> matchmakingLoop(run, variant, clock), "scaccomatto-matchmaking");
         t.setDaemon(true);
         t.start();
+    }
+
+    /** Join Game greyed out with a lock while banned from it (Private Game still works). */
+    private void refreshBanLock() {
+        boolean banned = Sanctions.searchBannedUntil() > 0;
+        if (matchmakingHeader != null) matchmakingHeader.setLocked(banned);
+        if (banned && matchmaking) stopMatchmaking();
     }
 
     private void stopMatchmaking() {
@@ -1471,7 +1503,10 @@ public class OnlinePanel extends JPanel {
     private boolean matchesUs(LocalLobbyDiscovery.Lobby lobby, String variant, TimePreset clock) {
         return lobby.code() != null && lobby.code().startsWith("*")
                 && !lobby.code().equals(myPublicCode)
-                && !(OnlineRelay.isOnline(lobby) && Moderation.isBlocked(lobby.hostName()))
+                // never a player we blocked, and never ourselves (the same account searching
+                // from another computer): our own id counts as blocked here
+                && !(OnlineRelay.isOnline(lobby) && (Moderation.isBlocked(lobby.hostName())
+                        || Moderation.isMe(lobby.hostName())))
                 && lobby.variant().equalsIgnoreCase(variant)
                 && lobby.initialSeconds() == clock.initialSeconds
                 && lobby.incrementSeconds() == clock.incrementSeconds;
@@ -1722,6 +1757,7 @@ public class OnlinePanel extends JPanel {
             SwingUtilities.invokeLater(() -> {
                 if (attempt != joinAttempt) return; // cancelled / superseded
                 if (found == null) {
+                    lastJoinProblem = failure;
                     lastFailureInvalidCode = !lookupFailed;
                     if (lookupFailed) setStatus(failure);
                     else setProgressStatus(failure); // main status only
@@ -1742,6 +1778,12 @@ public class OnlinePanel extends JPanel {
                 if (OnlineRelay.isOnline(found) && Moderation.isBlocked(found.hostName())) {
                     net = null;
                     setProgressStatus("That game is hosted by a player you blocked.");
+                    lastJoinProblem = "That game is hosted by a player you blocked.";
+                    runHostHook(onHostFailed);
+                } else if (OnlineRelay.isOnline(found) && Moderation.isMe(found.hostName())) {
+                    net = null;
+                    setProgressStatus("That's your own game. You can't play against yourself.");
+                    lastJoinProblem = "That's your own game. You can't play against yourself.";
                     runHostHook(onHostFailed);
                 } else if (OnlineRelay.isOnline(found)) {
                     net.joinOnline(code, createNetworkListener(gameRef, pendingEvents, false));
@@ -1823,6 +1865,7 @@ public class OnlinePanel extends JPanel {
                         && (message.startsWith("No game is being hosted")
                             || message.startsWith("That code belongs"));
                 lastFailureInvalidCode = badCode;
+                lastJoinProblem = message;
                 runHostHook(onHostFailed);
                 if (badCode) setProgressStatus("Error: " + message);
                 else setStatus("Error: " + message);
@@ -1874,297 +1917,222 @@ public class OnlinePanel extends JPanel {
     // port fields into the shared ones first, the same way
     // applyLobbySelection() already does for a picked local lobby.
     private void showPrivateGameDialog() {
-        // Filled in once hostingFromPopup exists below, so the variant
-        // picker (wired earlier) can refuse to open mid-hosting.
-        final boolean[][] hostingFromPopupRef = { null };
+        if (ScheduledGame.blocksOtherGames(this)) return;      // a game is scheduled: that one first
         SoundManager.playExtraSound("tap.wav");
         Window owner = SwingUtilities.getWindowAncestor(this);
-        JDialog dialog = new BigPopup.InDialog(owner, "Private Game", Dialog.ModalityType.APPLICATION_MODAL);
-        dialog.setUndecorated(true);
+        BigPopup.InDialog dialog = PopKit.dialog(owner, "Private game");
+        final boolean[] hostingFromPopup = { false };
+        final boolean[] joiningFromPopup = { false };
+        final boolean[] onJoinPage = { false };
 
-        // Was doubled per "make this popup bigger (like twice) all
-        // elements", then scaled back down per "make this whole popup
-        // smaller". Now split into two labeled sections -- HOST GAME and
-        // JOIN GAME -- per "on top make 2 sections called Host Game and
-        // Join game, yk what to do with those": this is literally what
-        // the app's own HOST GAME/JOIN GAME button pair (see ActionCard's
-        // host/join glyphs, and the "was half of a side-by-side Host/Join
-        // pair" comment on buildLobbyPanel()) used to be, before HOST GAME
-        // got dropped entirely from the UI in an earlier redesign -- this
-        // brings hosting back, here in the code-based popup instead of
-        // the main panel. Host shows a code to hand to a friend and wires
-        // to the already-existing (previously unused) doHost(); Join
-        // keeps the code field from the "among us" redesign and wires to
-        // doJoin(), same as before. Every measurement below still moves
-        // together as one proportional object. Sized with pack() instead
-        // of a hand-picked setSize() -- a fixed guess kept getting cut off
-        // as this dialog's content changed; pack() always fits exactly.
-        CreamCard card = new CreamCard();
-        card.setLayout(new BorderLayout(0, 28));
-        card.setBorder(new EmptyBorder(38, 44, 38, 44));
-
-        JPanel header = transparent();
-        header.setLayout(new BoxLayout(header, BoxLayout.Y_AXIS));
-        // Title + subtitle ("PRIVATE GAME" / "HOST FOR A FRIEND, OR JOIN
-        // WITH THEIR CODE") replaced by a single "HOST GAME" heading.
-        // Title replaced by two HOST / JOIN tabs: picking one swaps the
-        // popup's contents (see the "host"/"join" pages below). Same chip
-        // look as the time-control buttons (selected = solid dark).
-        JPanel tabRow = transparent(new GridLayout(1, 2, 16, 0));
-        tabRow.setAlignmentX(Component.LEFT_ALIGNMENT);
-        tabRow.setPreferredSize(new Dimension(1083, 103));
-        tabRow.setMaximumSize(new Dimension(1083, 103));
-        TimeButton hostTab = new TimeButton(new TimePreset("HOST", 0, 0));
-        TimeButton joinTab = new TimeButton(new TimePreset("JOIN", 0, 0));
-        hostTab.setFont(MainMenu.variantDisplayFont(44.1f));
-        joinTab.setFont(MainMenu.variantDisplayFont(44.1f));
-        hostTab.setSelectedPreset(true);
-        joinTab.setSelectedPreset(false);
-        tabRow.add(hostTab);
-        tabRow.add(joinTab);
-        header.add(tabRow);
-        card.add(header, BorderLayout.NORTH);
-
-        JPanel body = transparent();
-        body.setLayout(new BoxLayout(body, BoxLayout.Y_AXIS));
-
-        // 3 fixed quick times + a 4th "other" chip with a ">" arrow. The
-        // 4th shows the current time control when it isn't one of the 3
-        // (e.g. something picked from "More settings"), otherwise "MORE".
-        // Clicking a chip that's already selected -- or the 4th while it
-        // says MORE -- opens the full Select Time Control window.
+        // ── HOST: time, variant, the code to hand to a friend ──
+        JPanel hostPage = transparent();
+        hostPage.setLayout(new BoxLayout(hostPage, BoxLayout.Y_AXIS));
         TimePreset[] quickPresets = {
                 new TimePreset("3 | 2", 180, 2),
                 new TimePreset("5 MIN", 300, 0),
                 new TimePreset("10 MIN", 600, 0),
         };
-        final TimePreset morePlaceholder = new TimePreset("MORE", 0, 0);
-        JPanel timeRow = transparent(new GridLayout(1, 4, 16, 0));
-        timeRow.setAlignmentX(Component.LEFT_ALIGNMENT);
-        timeRow.setPreferredSize(new Dimension(1083, 122));
-        timeRow.setMaximumSize(new Dimension(1083, 122));
-        List<TimeButton> dialogTimeButtons = new ArrayList<>();
-        TimeButton otherChip = new TimeButton(morePlaceholder);
+        JPanel timeRow = transparent(new GridLayout(1, 4, PopKit.u(8), 0));
+        List<PopKit.Choice> timeChips = new ArrayList<>();
+        PopKit.ChoiceGroup chipGroup = new PopKit.ChoiceGroup();
+        PopKit.Choice other = new PopKit.Choice("More").font(15);
         Runnable refreshTimeRow = () -> {
             boolean isQuick = false;
-            for (TimePreset q : quickPresets) {
-                if (q.label.equals(selectedPreset.label)) isQuick = true;
+            for (int i = 0; i < quickPresets.length; i++) {
+                boolean on = quickPresets[i].label.equals(selectedPreset.label);
+                timeChips.get(i).setPicked(on);
+                isQuick |= on;
             }
-            otherChip.setPreset(isQuick ? morePlaceholder : selectedPreset);
-            for (TimeButton chip : dialogTimeButtons) {
-                chip.setSelectedPreset(chip.preset != morePlaceholder
-                        && chip.preset.label.equals(selectedPreset.label));
-            }
+            other.text = isQuick ? "More \u203A" : shortTime(selectedPreset.label);
+            other.setPicked(!isQuick);
         };
         Runnable openTimeWindow = () -> showTimePickerDialog(dialog, refreshTimeRow);
         for (TimePreset preset : quickPresets) {
-            TimeButton button = new TimeButton(preset);
-            button.setFont(MainMenu.variantDisplayFont(46.5f));
-            button.addActionListener(event -> {
-                if (preset.label.equals(selectedPreset.label)) {
-                    openTimeWindow.run();
-                    return;
-                }
+            PopKit.Choice c = new PopKit.Choice(shortTime(preset.label)).font(15);
+            c.onPick = () -> {
+                if (hostingFromPopup[0]) return;
                 selectedPreset = preset;
                 updateTimeUI();
-                refreshTimeRow.run();
-            });
-            dialogTimeButtons.add(button);
-            timeRow.add(button);
+                c.pickNow();                            // the gold glides over
+                other.text = "More \u203A";
+            };
+            timeChips.add(c);
+            chipGroup.add(c);
+            timeRow.add(c);
         }
-        otherChip.setFont(MainMenu.variantDisplayFont(46.5f));
-        otherChip.setShowArrow(true);
-        otherChip.addActionListener(event -> {
-            TimePreset shown = otherChip.preset;
-            if (shown == morePlaceholder || shown.label.equals(selectedPreset.label)) {
-                openTimeWindow.run();
-                return;
-            }
-            selectedPreset = shown;
-            updateTimeUI();
-            refreshTimeRow.run();
-        });
-        dialogTimeButtons.add(otherChip);
-        timeRow.add(otherChip);
+        timeChips.add(other);
+        chipGroup.add(other);
+        other.onPick = () -> { if (!hostingFromPopup[0]) openTimeWindow.run(); };
+        timeRow.add(other);
         refreshTimeRow.run();
-        body.add(timeRow);
-        body.add(Box.createVerticalStrut(26));
+        addField(hostPage, PopKit.label("Time", PopKit.Glyph.CLOCK), timeRow, PopKit.u(52));
 
-        // --- HOST GAME: shows a code to hand to a friend, then starts
-        // listening for them -- doHost() already exists and already
-        // works (it's what used to sit behind the old HOST GAME button),
-        // just wasn't reachable from anywhere in this redesigned screen
-        // until now. The code is real now: doHost() announces it on the
-        // local network along with whichever free port it ended up on.
-        // "HOST CODE" label with the selected variant's picture right
-        // beside it (no border). Clicking the picture opens the Select
-        // Variant popup; it updates to whatever gets picked.
-        JLabel hostCodeLabel = sectionLabel("HOST CODE");
-        hostCodeLabel.setFont(MainMenu.variantDisplayFont(36f));
-        VariantThumb variantThumb = new VariantThumb(54);
-        variantThumb.setImage(loadVariantImage(iconFileFor(selectedVariant)));
-        variantThumb.setToolTipText("Change variant");
-        variantThumb.addMouseListener(new MouseAdapter() {
-            @Override
-            public void mouseClicked(MouseEvent e) {
-                if (!variantThumb.isEnabled()) return;
-                SoundManager.playExtraSound("tap.wav");
-                showVariantPickerDialog(dialog, () ->
-                        variantThumb.setImage(loadVariantImage(iconFileFor(selectedVariant))));
+        // the variant: a tile with its picture; clicking it opens the variant picker
+        java.awt.image.BufferedImage[] variantPic = { loadVariantImage(iconFileFor(selectedVariant)) };
+        PopKit.Choice variantTile = new PopKit.Choice(selectedVariant) {
+            @Override void paintInside(Graphics2D g, int w, float by, float bh, Color ink) {
+                float ps = bh - PopKit.uf(14), px = PopKit.uf(8), py = by + (bh - ps) / 2f;
+                if (variantPic[0] != null) {
+                    g.setPaint(new TexturePaint(variantPic[0], new java.awt.geom.Rectangle2D.Float(px, py, ps, ps)));
+                    g.fill(new java.awt.geom.RoundRectangle2D.Float(px, py, ps, ps, PopKit.uf(16), PopKit.uf(16)));
+                }
+                g.setFont(PopKit.ui(15, 700));
+                FontMetrics fm = g.getFontMetrics();
+                g.setColor(ink);
+                g.drawString(selectedVariant, px + ps + PopKit.uf(12), by + bh / 2f + (fm.getAscent() - fm.getDescent()) / 2f);
+                g.setColor(PopKit.L_SUB);
+                String ch = "Change \u203A";
+                g.drawString(ch, w - PopKit.uf(14) - fm.stringWidth(ch), by + bh / 2f + (fm.getAscent() - fm.getDescent()) / 2f);
             }
-        });
+        };
+        variantTile.onPick = () -> {
+            if (hostingFromPopup[0]) return;
+            showVariantPickerDialog(dialog, () -> {
+                variantPic[0] = loadVariantImage(iconFileFor(selectedVariant));
+                variantTile.repaint();
+            });
+        };
         warmVariantPickerIcons();
-        JPanel hostCodeLabelRow = transparent(new FlowLayout(FlowLayout.LEFT, 0, 0));
-        hostCodeLabelRow.setAlignmentX(Component.LEFT_ALIGNMENT);
-        // left-aligned on purpose: the pop-up centring leaves this row as it is
-        hostCodeLabelRow.putClientProperty(PopupCentring.KEEP_ALIGNMENT, Boolean.TRUE);
-        hostCodeLabelRow.add(hostCodeLabel);
-        hostCodeLabelRow.add(Box.createHorizontalStrut(14));
-        hostCodeLabelRow.add(variantThumb);
-        hostCodeLabelRow.setMaximumSize(new Dimension(1083, 58));
-        body.add(hostCodeLabelRow);
-        body.add(Box.createVerticalStrut(10));
-        ConnectionField hostCode = new ConnectionField(
-                randomLobbyCode(), ConnectionField.ICON_CODE, 1.84f);
-        hostCode.setEditable(false);
-        // Code field + COPY + REFRESH squares on one row (refresh on the
-        // far right). Field takes whatever width is left.
-        JPanel hostCodeRow = transparent(new BorderLayout(12, 0));
-        hostCodeRow.setAlignmentX(Component.LEFT_ALIGNMENT);
-        hostCodeRow.setPreferredSize(new Dimension(1083, 98));
-        hostCodeRow.setMaximumSize(new Dimension(1083, 98));
-        hostCodeRow.add(hostCode, BorderLayout.CENTER);
-        JPanel hostCodeButtons = transparent(new GridLayout(1, 2, 12, 0));
-        hostCodeButtons.setPreferredSize(new Dimension(208, 98));
-        SquareIconButton copyCode = new SquareIconButton(SquareIconButton.GLYPH_COPY);
-        copyCode.setToolTipText("Copy code");
-        copyCode.addActionListener(event -> {
-            SoundManager.playExtraSound("tap.wav");
+        addField(hostPage, PopKit.label("Variant", PopKit.Glyph.BOARD), variantTile, PopKit.u(56));
+
+        // the code, with Copy and New code beside it
+        PopKit.FlipCode hostCode = new PopKit.FlipCode(randomLobbyCode());   // a new code flips in letter by letter
+        ResultCard.Btn[] copyRef = new ResultCard.Btn[1];
+        copyRef[0] = PopKit.soft("Copy", () -> {
             try {
                 Toolkit.getDefaultToolkit().getSystemClipboard().setContents(
                         new java.awt.datatransfer.StringSelection(hostCode.getText()), null);
-                copyCode.flashCheck();
+                copyRef[0].setText("Copied");
+                Timer back = new Timer(1400, ev -> copyRef[0].setText("Copy"));
+                back.setRepeats(false);
+                back.start();
             } catch (Exception ignored) {
-                // Clipboard unavailable (rare) -- nothing to do.
+                // clipboard unavailable (rare): nothing to do
             }
         });
-        SquareIconButton refreshCode = new SquareIconButton(SquareIconButton.GLYPH_REFRESH);
-        refreshCode.setToolTipText("New code");
-        refreshCode.addActionListener(event -> {
-            // The code can't change once the game is being hosted.
-            if (hostingFromPopupRef[0] != null && hostingFromPopupRef[0][0]) return;
-            SoundManager.playExtraSound("tap.wav");
+        ResultCard.Btn newCode = PopKit.soft("New", () -> {
+            if (hostingFromPopup[0]) return;     // the code can't change once it's being hosted
             hostCode.setText(randomLobbyCode());
-            refreshCode.spin();
         });
-        hostCodeButtons.add(copyCode);
-        hostCodeButtons.add(refreshCode);
-        hostCodeRow.add(hostCodeButtons, BorderLayout.EAST);
-        body.add(hostCodeRow);
-        body.add(Box.createVerticalStrut(12));
-        // Bottom row split into two halves: CANCEL on the left (replaces
-        // the old separate CANCEL text button under the card), HOST GAME
-        // on the right.
-        final boolean[] hostingFromPopup = { false };
-        hostingFromPopupRef[0] = hostingFromPopup;
-        JPanel actionRow = transparent(new GridLayout(1, 2, 16, 0));
-        actionRow.setAlignmentX(Component.LEFT_ALIGNMENT);
-        actionRow.setPreferredSize(new Dimension(1083, 122));
-        actionRow.setMaximumSize(new Dimension(1083, 122));
-        ActionCard cancelAction = new ActionCard(
-                "CANCEL", "", CANCEL_FILL, CARD_BORDER, ActionCard.GLYPH_CANCEL);
-        cancelAction.setMinimumSize(new Dimension(0, 122));
-        cancelAction.setTitleSize(38f);
-        // While waiting for players everything that would change the game
-        // is locked (JOIN tab, time buttons, code refresh, variant picture).
-        final Runnable[] setHostLock = { null };
-        final ActionCard[] hostActionRef = { null };
-        cancelAction.addActionListener(event -> {
+        JPanel codeRow = transparent(new BorderLayout(PopKit.u(8), 0));
+        codeRow.add(hostCode, BorderLayout.CENTER);
+        JPanel codeButtons = transparent(new GridLayout(1, 2, PopKit.u(8), 0));
+        codeButtons.setPreferredSize(new Dimension(PopKit.u(190), PopKit.u(56)));
+        codeButtons.add(copyRef[0]);
+        codeButtons.add(newCode);
+        codeRow.add(codeButtons, BorderLayout.EAST);
+        addField(hostPage, PopKit.label("Host code", null), codeRow, PopKit.u(56));
+
+        // ── JOIN: the friend's code ──
+        JPanel joinPage = transparent();
+        joinPage.setLayout(new BoxLayout(joinPage, BoxLayout.Y_AXIS));
+        PopKit.Field joinCode = new PopKit.Field("", true);
+        joinCode.text.setFont(PopKit.ui(18, 700));
+        FieldCheck.attach(joinCode.text, null, t -> t.length() < 6 ? "Game codes have 6 letters" : null);
+        constrainToLobbyCode(joinCode.text);
+        addField(joinPage, PopKit.label("Join code", null), joinCode, PopKit.u(56));
+        JLabel joinHint = new JLabel("Ask the host for their 6-letter code. You both need to be on the same network.");
+        joinHint.setFont(PopKit.ui(13, 500));
+        joinHint.setForeground(PopKit.L_SUB);
+        joinHint.setAlignmentX(Component.LEFT_ALIGNMENT);
+        joinPage.add(new PopKit.Wrap(joinHint));
+
+        // Host and Join side by side: switching slides the other one in
+        PopKit.Pages pages = new PopKit.Pages(hostPage, joinPage);
+
+        // status line (only errors, e.g. "No game found with code ABCDEF."): slides in
+        PopKit.Note popupStatus = new PopKit.Note(PopKit.RED);
+        popupNote = popupStatus;
+
+        PopKit.Segments tabs = new PopKit.Segments(0, "Host", "Join");
+        JPanel body = transparent(new BorderLayout(0, PopKit.u(16)));
+        body.add(tabs, BorderLayout.NORTH);
+        body.add(pages, BorderLayout.CENTER);
+        body.add(popupStatus, BorderLayout.SOUTH);
+
+        // ── the buttons: Host game / Join game, and Cancel ──
+        ResultCard.Btn main = PopKit.purple("Host game", null);
+        ResultCard.Btn cancel = PopKit.soft("Cancel", null);
+        Runnable setHostLock = () -> {
+            boolean unlocked = !hostingFromPopup[0];
+            for (PopKit.Choice c : timeChips) c.setEnabled(unlocked);
+            newCode.setOn(unlocked);
+            variantTile.setEnabled(unlocked);
+        };
+        boolean[] mainError = { false };
+        Runnable setMainIdle = () -> {
+            mainError[0] = false;
+            main.stopBusy();
+            main.setLook(PopKit.PURPLE, PopKit.PURPLE_DEEP, Color.WHITE);
+            main.setText(onJoinPage[0] ? "Join game" : "Host game");
+            main.setOn(true);
+        };
+        Runnable invalid = () -> {
+            // red, and both the button and the code box give a shake
+            mainError[0] = true;
+            main.setLook(PopKit.RED, PopKit.RED_DEEP, Color.WHITE);
+            main.setText("Invalid code");
+            AcctKit.shake(main);
+            joinCode.setError(true);
+        };
+        Runnable hostGo = () -> {
+            if (hostingFromPopup[0]) return;     // already waiting
+            onHostConnected = dialog::dispose;
+            onHostFailed = () -> {
+                hostingFromPopup[0] = false;
+                setMainIdle.run();
+                setHostLock.run();
+            };
+            if (doHost(false, hostCode.getText())) {
+                hostingFromPopup[0] = true;
+                main.setOn(false);
+                main.busy("Waiting for a friend");     // a shimmer runs across, the dots count up
+                setHostLock.run();
+            } else {
+                onHostConnected = null;
+                onHostFailed = null;
+            }
+        };
+        Runnable joinGo = () -> {
+            if (joiningFromPopup[0] || mainError[0]) return;
+            if (joinCode.text.getText().length() != 6) {
+                invalid.run();
+                joinCode.text.requestFocusInWindow();
+                return;
+            }
+            onHostConnected = dialog::dispose;
+            onHostFailed = () -> {
+                joiningFromPopup[0] = false;
+                setMainIdle.run();
+                if (lastFailureInvalidCode) invalid.run();
+            };
+            if (doJoinByCode(false, joinCode.text.getText())) {
+                joiningFromPopup[0] = true;
+                main.setOn(false);
+                main.busy("Joining");
+            } else {
+                onHostConnected = null;
+                onHostFailed = null;
+            }
+        };
+        main.onClick(() -> {
+            SoundManager.playExtraSound("tap.wav");
+            if (onJoinPage[0]) joinGo.run(); else hostGo.run();
+        });
+        Runnable cancelGo = () -> {
             SoundManager.playExtraSound(SoundManager.BACK);
-            // While waiting: CANCEL just stops hosting and unlocks the
-            // popup (stays open). Otherwise it closes the popup.
             if (hostingFromPopup[0]) {
+                // while waiting: Cancel just stops hosting and unlocks the popup (stays open)
                 onHostConnected = null;
                 onHostFailed = null;
                 closeCurrentConnection();
                 setProgressStatus("Ready");
                 hostingFromPopup[0] = false;
-                if (hostActionRef[0] != null) hostActionRef[0].setWaiting(false);
-                if (setHostLock[0] != null) setHostLock[0].run();
+                setMainIdle.run();
+                setHostLock.run();
                 return;
             }
-            dialog.dispose();
-        });
-        ActionCard hostAction = new ActionCard(
-                "HOST GAME", "", GREEN, GREEN_EDGE, false);
-        hostActionRef[0] = hostAction;
-        hostAction.setMinimumSize(new Dimension(0, 122));
-        hostAction.setTitleSize(38f);
-        hostAction.addActionListener(event -> {
-            if (hostingFromPopup[0]) return; // already waiting
-            onHostConnected = () -> {
-                hostAction.setWaiting(false);
-                dialog.dispose();
-            };
-            onHostFailed = () -> {
-                hostingFromPopup[0] = false;
-                hostAction.setWaiting(false);
-                if (setHostLock[0] != null) setHostLock[0].run();
-            };
-            if (doHost(false, hostCode.getText())) {
-                hostingFromPopup[0] = true;
-                hostAction.setWaiting(true);
-                if (setHostLock[0] != null) setHostLock[0].run();
-            } else {
-                onHostConnected = null;
-                onHostFailed = null;
-            }
-        });
-        actionRow.add(cancelAction);
-        actionRow.add(hostAction);
-        body.add(actionRow);
-
-        // --- JOIN page: shown when the JOIN tab is picked. Code box
-        // (6 capital letters only) + CANCEL / JOIN GAME. No time picker
-        // here -- the host picks the time control.
-        JPanel joinPage = transparent();
-        joinPage.setLayout(new BoxLayout(joinPage, BoxLayout.Y_AXIS));
-        // Glue above AND below the label + code box centers them in the
-        // empty space between the tabs and the buttons.
-        joinPage.add(Box.createVerticalGlue());
-        JLabel joinCodeLabel = sectionLabel("JOIN CODE");
-        joinCodeLabel.setFont(MainMenu.variantDisplayFont(36f));
-        // left-aligned like HOST CODE (the pop-up centring leaves this row as it is)
-        JPanel joinCodeLabelRow = transparent(new FlowLayout(FlowLayout.LEFT, 0, 0));
-        joinCodeLabelRow.setAlignmentX(Component.LEFT_ALIGNMENT);
-        joinCodeLabelRow.putClientProperty(PopupCentring.KEEP_ALIGNMENT, Boolean.TRUE);
-        joinCodeLabelRow.add(joinCodeLabel);
-        joinCodeLabelRow.setMaximumSize(new Dimension(1083, 58));
-        joinPage.add(joinCodeLabelRow);
-        joinPage.add(Box.createVerticalStrut(10));
-        ConnectionField joinCode = new ConnectionField("", ConnectionField.ICON_CODE, 1.84f);
-        constrainToLobbyCode(joinCode);
-        joinCode.setAlignmentX(Component.LEFT_ALIGNMENT);
-        joinCode.setPreferredSize(new Dimension(1083, 98));
-        joinCode.setMaximumSize(new Dimension(1083, 98));
-        joinPage.add(joinCode);
-        // Bottom glue keeps the buttons pinned to the bottom, level with
-        // where they sit on the HOST page; the strut keeps a small gap even
-        // if space is tight.
-        joinPage.add(Box.createVerticalGlue());
-        joinPage.add(Box.createVerticalStrut(12));
-        JPanel joinActionRow = transparent(new GridLayout(1, 2, 16, 0));
-        joinActionRow.setAlignmentX(Component.LEFT_ALIGNMENT);
-        joinActionRow.setPreferredSize(new Dimension(1083, 122));
-        joinActionRow.setMaximumSize(new Dimension(1083, 122));
-        ActionCard joinCancel = new ActionCard(
-                "CANCEL", "", CANCEL_FILL, CARD_BORDER, ActionCard.GLYPH_CANCEL);
-        joinCancel.setMinimumSize(new Dimension(0, 122));
-        joinCancel.setTitleSize(38f);
-        final boolean[] joiningFromPopup = { false };
-        joinCancel.addActionListener(event -> {
-            SoundManager.playExtraSound(SoundManager.BACK);
-            // Cancelling mid-join also drops the connection attempt.
             if (joiningFromPopup[0]) {
                 onHostConnected = null;
                 onHostFailed = null;
@@ -2172,113 +2140,51 @@ public class OnlinePanel extends JPanel {
                 setStatus("Ready");
             }
             dialog.dispose();
-        });
-        ActionCard joinAction = new ActionCard("JOIN GAME", "", BLUE, BLUE_EDGE, true);
-        joinAction.setMinimumSize(new Dimension(0, 122));
-        joinAction.setTitleSize(38f);
-        joinAction.addActionListener(event -> {
-            if (joiningFromPopup[0]) return; // already joining
-            if (joinAction.isError()) return; // edit the code first
-            if (joinCode.getText().length() != 6) {
-                // Not exactly 6 letters -> same red INVALID CODE state.
-                joinAction.setError("INVALID CODE");
-                joinCode.requestFocusInWindow();
-                return;
-            }
-            // Looks the code up on the local network, then connects.
-            // Popup stays open showing "JOINING..." until connected.
-            onHostConnected = () -> {
-                joinAction.setWaiting(false);
-                dialog.dispose();
-            };
-            onHostFailed = () -> {
-                joiningFromPopup[0] = false;
-                joinAction.setWaiting(false);
-                if (lastFailureInvalidCode) joinAction.setError("INVALID CODE");
-            };
-            if (doJoinByCode(false, joinCode.getText())) {
-                joiningFromPopup[0] = true;
-                joinAction.setWaiting(true);
-            } else {
-                onHostConnected = null;
-                onHostFailed = null;
-            }
-        });
-        joinAction.setWaitingText("JOINING");
-        // Editing the code clears the red INVALID CODE state.
-        joinCode.getDocument().addDocumentListener(new javax.swing.event.DocumentListener() {
-            private void edited() { joinAction.clearError(); }
+        };
+        cancel.onClick(cancelGo);
+        // editing the code clears the red Invalid code
+        joinCode.text.getDocument().addDocumentListener(new javax.swing.event.DocumentListener() {
+            private void edited() { if (mainError[0]) setMainIdle.run(); }
             @Override public void insertUpdate(javax.swing.event.DocumentEvent e) { edited(); }
             @Override public void removeUpdate(javax.swing.event.DocumentEvent e) { edited(); }
             @Override public void changedUpdate(javax.swing.event.DocumentEvent e) { edited(); }
         });
-        joinActionRow.add(joinCancel);
-        joinActionRow.add(joinAction);
-        joinPage.add(joinActionRow);
-
-        CardLayout pageLayout = new CardLayout();
-        JPanel pages = transparent(pageLayout);
-        pages.add(body, "host");
-        pages.add(joinPage, "join");
-        card.add(pages, BorderLayout.CENTER);
-
-        // Small status line at the bottom of the popup (e.g. "No game
-        // found with code ABCDEF."). setStatus() writes here while open.
-        JLabel popupStatus = new JLabel(" ");
-        popupStatus.setFont(UiFonts.uiRegular(18f));
-        popupStatus.setForeground(TEXT_MUTED);
-        // Hidden while empty so it doesn't leave dead space under the
-        // buttons; shown (and the popup re-fitted) only for an error.
-        popupStatus.setVisible(false);
-        card.add(popupStatus, BorderLayout.SOUTH);
-        popupStatusLabel = popupStatus;
-
-        // Esc = the page's CANCEL, Enter = HOST GAME / JOIN GAME (whichever page is showing)
-        final boolean[] onJoinPage = { false };
-        dialog.getRootPane().registerKeyboardAction(e -> {
-            JButton b = onJoinPage[0] ? joinCancel : cancelAction;
-            if (b.isEnabled()) b.doClick(0);
-        }, KeyStroke.getKeyStroke(java.awt.event.KeyEvent.VK_ESCAPE, 0), JComponent.WHEN_IN_FOCUSED_WINDOW);
-        dialog.getRootPane().registerKeyboardAction(e -> {
-            JButton b = onJoinPage[0] ? joinAction : hostAction;
-            if (b.isEnabled()) b.doClick(0);
-        }, KeyStroke.getKeyStroke(java.awt.event.KeyEvent.VK_ENTER, 0), JComponent.WHEN_IN_FOCUSED_WINDOW);
-
-        hostTab.addActionListener(event -> {
-            // Can't switch away while a join is in progress.
-            if (joiningFromPopup[0]) return;
-            hostTab.setSelectedPreset(true);
-            joinTab.setSelectedPreset(false);
-            pageLayout.show(pages, "host");
-            onJoinPage[0] = false;
-        });
-        joinTab.addActionListener(event -> {
-            // Can't switch away while already hosting and waiting.
-            if (hostingFromPopup[0]) return;
-            hostTab.setSelectedPreset(false);
-            joinTab.setSelectedPreset(true);
-            pageLayout.show(pages, "join");
-            onJoinPage[0] = true;
-            joinCode.requestFocusInWindow();
-        });
-
-        // Applies the current hosting state to the lockable controls.
-        setHostLock[0] = () -> {
-            boolean unlocked = !hostingFromPopup[0];
-            joinTab.setEnabled(unlocked);
-            for (TimeButton b : dialogTimeButtons) b.setEnabled(unlocked);
-            refreshCode.setEnabled(unlocked);
-            variantThumb.setEnabled(unlocked);
+        tabs.onPick = i -> {
+            boolean join = i == 1;
+            // can't switch away while hosting or joining
+            if (join && hostingFromPopup[0] || !join && joiningFromPopup[0]) {
+                tabs.pick(join ? 0 : 1);
+                return;
+            }
+            onJoinPage[0] = join;
+            pages.show(join ? 1 : 0);
+            setMainIdle.run();
+            if (join) joinCode.text.requestFocusInWindow();
         };
 
-        dialog.setContentPane(card);
-        dialog.pack();
-        dialog.setLocationRelativeTo(owner);
-        // Dim the app behind the popup while it's open.
-        Runnable removeDim = showBackdropDim(owner);
-        dialog.setVisible(true);
-        removeDim.run();
-        popupStatusLabel = null;
+        // Esc = Cancel, Enter = Host game / Join game
+        dialog.getRootPane().registerKeyboardAction(e -> cancelGo.run(),
+                KeyStroke.getKeyStroke(java.awt.event.KeyEvent.VK_ESCAPE, 0), JComponent.WHEN_IN_FOCUSED_WINDOW);
+        dialog.getRootPane().registerKeyboardAction(e -> main.click(),
+                KeyStroke.getKeyStroke(java.awt.event.KeyEvent.VK_ENTER, 0), JComponent.WHEN_IN_FOCUSED_WINDOW);
+
+        PopKit.TabFrame frame = new PopKit.TabFrame(PopKit.u(520), PopKit.Glyph.WIFI, "Private game",
+                "Host for a friend, or join with their code.", body, PopKit.stack(main, cancel), cancelGo).light();
+        PopKit.show(dialog, frame, owner);
+        popupNote = null;
+    }
+
+    /** A small label with the thing under it, stacked into a page. */
+    private static void addField(JPanel page, JComponent label, JComponent field, int h) {
+        label.setAlignmentX(Component.LEFT_ALIGNMENT);
+        label.setMaximumSize(new Dimension(Integer.MAX_VALUE, PopKit.u(22)));
+        field.setAlignmentX(Component.LEFT_ALIGNMENT);
+        field.setPreferredSize(new Dimension(PopKit.u(440), h));
+        field.setMaximumSize(new Dimension(Integer.MAX_VALUE, h));
+        if (page.getComponentCount() > 0) page.add(Box.createVerticalStrut(PopKit.u(14)));
+        page.add(label);
+        page.add(Box.createVerticalStrut(PopKit.u(6)));
+        page.add(field);
     }
 
     // Bold small sub-heading, e.g. "HOST GAME"/"JOIN GAME" above each
@@ -2347,100 +2253,218 @@ public class OnlinePanel extends JPanel {
     // in a 2-column grid, smaller. Picking one selects it and closes the
     // popup straight away, then runs onPicked.
     private void showVariantPickerDialog(Window owner, Runnable onPicked) {
-        JDialog picker = new BigPopup.InDialog(owner, "Select Variant", Dialog.ModalityType.APPLICATION_MODAL);
-        picker.setUndecorated(true);
-
-        CreamCard card = new CreamCard();
-        card.setLayout(new BorderLayout(0, 26));
-        card.setBorder(new EmptyBorder(38, 44, 38, 44));
-
-        JLabel title = new JLabel("SELECT VARIANT");
-        title.setFont(MainMenu.variantDisplayFont(44f));
-        title.setForeground(TEXT_DARK);
-        card.add(title, BorderLayout.NORTH);
-
-        JPanel grid = transparent(new GridLayout(0, 2, 22, 16));
-        List<JButton> pickerCards = new ArrayList<>();
-        for (int i = 0; i < VARIANT_NAMES.length; i++) {
-            JButton variantCard = createVariantCard(
-                    VARIANT_NAMES[i], VARIANT_DESCRIPTIONS[i], VARIANT_SUPPORTED[i], 600, PICKER_CARD_HEIGHT);
-            variantCard.addActionListener(e -> {
-                if (!AppSettings.variantLocked((String) variantCard.getClientProperty("variant_value"))) picker.dispose();
-            });
-            pickerCards.add(variantCard);
-            grid.add(variantCard);
-        }
-        card.add(grid, BorderLayout.CENTER);
-
-        // Temporarily part of variantButtons so updateVariantUI() gives
-        // them the same selected/hover colors as the main list.
-        variantButtons.addAll(pickerCards);
-        updateVariantUI();
-
-        // Esc closes without changing anything.
-        picker.getRootPane().registerKeyboardAction(e -> picker.dispose(),
-                KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0),
-                JComponent.WHEN_IN_FOCUSED_WINDOW);
-
-        picker.setContentPane(card);
-        picker.pack();
-        picker.setLocationRelativeTo(owner);
-        Runnable removeDim = showBackdropDim(owner);
-        picker.setVisible(true);
-        removeDim.run();
-
-        variantButtons.removeAll(pickerCards);
+        BigPopup.InDialog picker = PopKit.dialog(owner, "Variant");
+        JComponent grid = variantTiles(2, picker::dispose);
+        PopKit.Frame frame = new PopKit.Frame(PopKit.u(680), PopKit.Glyph.BOARD, null, "Variant",
+                "Which kind of chess?", grid,
+                PopKit.row(PopKit.soft("Cancel", picker::dispose)), picker::dispose).light();
+        PopKit.show(picker, frame, owner);
         updateVariantUI();
         if (onPicked != null) onPicked.run();
+    }
+
+    /** Every variant as a tile with its picture, {@code cols} to a row; picking one selects it. */
+    private JComponent variantTiles(int cols, Runnable afterPick) {
+        JPanel grid = transparent(new GridLayout(0, cols, PopKit.u(10), PopKit.u(10)));
+        grid.putClientProperty(PopKit.OWN_INTRO, Boolean.TRUE);
+        List<PopKit.Choice> tiles = new ArrayList<>();
+        PopKit.ChoiceGroup group = new PopKit.ChoiceGroup();
+        for (int i = 0; i < VARIANT_NAMES.length; i++) {
+            String name = titleCase(VARIANT_NAMES[i]);
+            boolean supported = VARIANT_SUPPORTED[i];
+            boolean locked = AppSettings.variantLocked(name);
+            java.awt.image.BufferedImage pic = loadVariantImage(iconFileFor(name));
+            String desc = VARIANT_DESCRIPTIONS[i];
+            PopKit.Choice tile = new PopKit.Choice(name) {
+                @Override void paintInside(Graphics2D g, int w, float by, float bh, Color ink) {
+                    float ps = bh - PopKit.uf(16), px = PopKit.uf(10), py = by + (bh - ps) / 2f;
+                    if (pic != null) {
+                        g.setPaint(new TexturePaint(pic, new java.awt.geom.Rectangle2D.Float(px, py, ps, ps)));
+                        g.fill(new java.awt.geom.RoundRectangle2D.Float(px, py, ps, ps, PopKit.uf(20), PopKit.uf(20)));
+                    }
+                    float tx = px + ps + PopKit.uf(12);
+                    Font nf = PopKit.ui(16, 700), df = PopKit.ui(12.5f, 500);
+                    FontMetrics fn = g.getFontMetrics(nf), fd = g.getFontMetrics(df);
+                    float total = fn.getAscent() + PopKit.uf(4) + fd.getAscent();
+                    float ty = by + (bh - total) / 2f + fn.getAscent();
+                    g.setFont(nf);
+                    g.setColor(locked ? PopKit.cSub(this) : ink);
+                    g.drawString(name + (locked || !supported ? "  \u00B7 soon" : ""), tx, ty);
+                    g.setFont(df);
+                    g.setColor(picked ? new Color(31, 26, 20, 170) : PopKit.cSub(this));
+                    String d = desc;
+                    float room = w - tx - PopKit.uf(10);
+                    while (d.length() > 1 && fd.stringWidth(d) > room) d = d.substring(0, d.length() - 2) + "\u2026";
+                    g.drawString(d, tx, ty + PopKit.uf(4) + fd.getAscent());
+                }
+            };
+            tile.setPreferredSize(new Dimension(PopKit.u(300), PopKit.u(76)));
+            tile.setPicked(name.equals(selectedVariant));
+            // a wave down the grid (from the left when they sit in one column)
+            tile.appear(60 + i * 45, cols == 1 ? -PopKit.uf(40) : 0, cols == 1 ? 0 : PopKit.uf(10));
+            group.add(tile);
+            if (locked) {
+                tile.setCursor(Cursor.getDefaultCursor());
+                tile.setToolTipText(name + " is coming soon");
+            } else {
+                tile.onPick = () -> {
+                    selectedVariant = name;
+                    tile.pickNow();                      // the gold glides over to it
+                    updateVariantUI();
+                    setStatus(supported ? "Selected variant: " + selectedVariant : selectedVariant + " is coming soon.");
+                    if (afterPick != null) AcctKit.later(260, afterPick);
+                };
+            }
+            tiles.add(tile);
+            grid.add(tile);
+        }
+        return grid;
     }
 
     // "Select Time Control" window: the same full list "More settings"
     // shows (Bullet / Blitz / Rapid / Daily / Custom). Picking anything
     // closes it straight away and runs onPicked.
     private void showTimePickerDialog(Window owner, Runnable onPicked) {
-        JDialog picker = new BigPopup.InDialog(owner, "Select Time Control", Dialog.ModalityType.APPLICATION_MODAL);
-        picker.setUndecorated(true);
-
-        CreamCard card = new CreamCard();
-        card.setLayout(new BorderLayout(0, 22));
-        card.setBorder(new EmptyBorder(34, 40, 34, 40));
-        JLabel title = new JLabel("SELECT TIME CONTROL");
-        title.setFont(MainMenu.variantDisplayFont(40f));
-        title.setForeground(TEXT_DARK);
-        card.add(title, BorderLayout.NORTH);
-
-        List<TimeButton> made = new ArrayList<>();
-        JComponent list = buildAllTimeControls(760, made, picker::dispose);
-        FitWidthPanel view = new FitWidthPanel();
-        view.add(list, BorderLayout.NORTH);
-        JScrollPane scroll = new JScrollPane(view);
-        scroll.setBorder(null);
-        scroll.setOpaque(false);
-        scroll.getViewport().setOpaque(false);
-        scroll.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
-        scroll.getVerticalScrollBar().setUnitIncrement(28);
-        MainMenu.styleThemedScrollPane(scroll);
-        // Fit the screen: cap the height, scroll if the list is taller.
-        int maxH = (int) (Toolkit.getDefaultToolkit().getScreenSize().height * 0.7);
-        int listH = list.getPreferredSize().height;
-        scroll.setPreferredSize(new Dimension(780, Math.min(listH + 4, maxH)));
-        card.add(scroll, BorderLayout.CENTER);
-        updateTimeUI();
-
-        picker.getRootPane().registerKeyboardAction(e -> picker.dispose(),
-                KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0),
-                JComponent.WHEN_IN_FOCUSED_WINDOW);
-
-        picker.setContentPane(card);
-        picker.pack();
-        picker.setLocationRelativeTo(owner);
-        Runnable removeDim = showBackdropDim(owner);
-        picker.setVisible(true);
-        removeDim.run();
-
-        timeButtons.removeAll(made);
-        updateTimeUI();
+        BigPopup.InDialog picker = PopKit.dialog(owner, "Time control");
+        JComponent all = timeGrid(6, picker::dispose);
+        int maxBody = Math.max(PopKit.u(220), Math.round(owner == null ? 600
+                : owner.getHeight() * 0.92f - PopKit.u(320)));
+        JScrollPane scroll = PopKit.scroller(all, maxBody);
+        scroll.putClientProperty(PopKit.OWN_INTRO, Boolean.TRUE);
+        PopKit.Frame frame = new PopKit.Frame(PopKit.u(680), PopKit.Glyph.CLOCK, null, "Time control",
+                "Pick how long each player gets.", scroll,
+                PopKit.row(PopKit.soft("Cancel", picker::dispose)), picker::dispose).light();
+        PopKit.show(picker, frame, owner);
         if (onPicked != null) onPicked.run();
+    }
+
+    /**
+     * Every clock as tiles (Bullet, Blitz, Rapid, Daily, then your own), {@code cols} to a row.
+     * Picking one makes it the time control and runs {@code afterPick}.
+     */
+    private JComponent timeGrid(int cols, Runnable afterPick) {
+        return timeGrid(cols, afterPick, 0f, false);
+    }
+
+    /** ...arriving from {@code fromX} (the challenge's right-hand column), flashing when picked if {@code flash}. */
+    private JComponent timeGrid(int cols, Runnable afterPick, float fromX, boolean flash) {
+        Object[][] sections = {
+            {"Bullet", new TimePreset[] {
+                new TimePreset("1 MIN", 60, 0), new TimePreset("1 | 1", 60, 1), new TimePreset("2 | 1", 120, 1),
+                new TimePreset("30 SEC", 30, 0), new TimePreset("20 SEC | 1", 20, 1)}},
+            {"Blitz", new TimePreset[] {
+                new TimePreset("3 MIN", 180, 0), new TimePreset("3 | 2", 180, 2),
+                new TimePreset("5 MIN", 300, 0), new TimePreset("5 | 3", 300, 3)}},
+            {"Rapid", new TimePreset[] {
+                new TimePreset("10 MIN", 600, 0), new TimePreset("10 | 5", 600, 5), new TimePreset("15 | 10", 900, 10),
+                new TimePreset("20 MIN", 1200, 0), new TimePreset("30 MIN", 1800, 0), new TimePreset("60 MIN", 3600, 0)}},
+            // Daily = one long clock of that many days for the whole game
+            {"Daily", new TimePreset[] {
+                new TimePreset("1 DAY", 86400, 0), new TimePreset("2 DAYS", 2 * 86400, 0), new TimePreset("3 DAYS", 3 * 86400, 0),
+                new TimePreset("5 DAYS", 5 * 86400, 0), new TimePreset("7 DAYS", 7 * 86400, 0), new TimePreset("14 DAYS", 14 * 86400, 0)}},
+        };
+        JPanel all = transparent();
+        all.setLayout(new BoxLayout(all, BoxLayout.Y_AXIS));
+        PopKit.ChoiceGroup group = new PopKit.ChoiceGroup();
+        int rowAt = 0;
+        for (Object[] sec : sections) {
+            JComponent head = PopKit.label((String) sec[0], PopKit.Glyph.CLOCK);
+            head.setAlignmentX(Component.LEFT_ALIGNMENT);
+            head.setMaximumSize(new Dimension(Integer.MAX_VALUE, PopKit.u(22)));
+            all.add(head);
+            all.add(Box.createVerticalStrut(PopKit.u(6)));
+            TimePreset[] presets = (TimePreset[]) sec[1];
+            int rows = (presets.length + cols - 1) / cols;
+            JPanel grid = transparent(new GridLayout(rows, cols, PopKit.u(8), PopKit.u(8)));
+            grid.setAlignmentX(Component.LEFT_ALIGNMENT);
+            int gh = rows * PopKit.u(52) + (rows - 1) * PopKit.u(8);
+            grid.setMaximumSize(new Dimension(Integer.MAX_VALUE, gh));
+            grid.setPreferredSize(new Dimension(cols * PopKit.u(96), gh));
+            for (int i = 0; i < rows * cols; i++) {
+                if (i >= presets.length) { grid.add(transparent()); continue; }
+                TimePreset p = presets[i];
+                PopKit.Choice c = new PopKit.Choice(shortTime(p.label)).font(15);
+                c.setPicked(p.label.equals(selectedPreset.label));
+                // row by row, left to right
+                c.appear(60 + (rowAt + i / cols) * 55 + (i % cols) * 22, fromX, fromX == 0 ? PopKit.uf(10) : 0);
+                group.add(c);
+                c.onPick = () -> {
+                    selectedPreset = p;
+                    updateTimeUI();
+                    collapseTimeControl();
+                    c.pickNow();                         // the gold glides over to it
+                    if (flash) c.flashOnce();
+                    if (afterPick != null) AcctKit.later(260, afterPick);
+                };
+                grid.add(c);
+            }
+            rowAt += rows;
+            all.add(grid);
+            all.add(Box.createVerticalStrut(PopKit.u(14)));
+        }
+        // your own: minutes, seconds, increment
+        JComponent customHead = PopKit.label("Custom", PopKit.Glyph.PEN);
+        customHead.setAlignmentX(Component.LEFT_ALIGNMENT);
+        customHead.setMaximumSize(new Dimension(Integer.MAX_VALUE, PopKit.u(22)));
+        all.add(customHead);
+        all.add(Box.createVerticalStrut(PopKit.u(6)));
+        PopKit.Field min = new PopKit.Field("", true), sec = new PopKit.Field("", true), inc = new PopKit.Field("", true);
+        JPanel customRow = transparent(new GridLayout(1, 4, PopKit.u(8), 0));
+        customRow.setAlignmentX(Component.LEFT_ALIGNMENT);
+        customRow.setMaximumSize(new Dimension(Integer.MAX_VALUE, PopKit.u(52)));
+        customRow.setPreferredSize(new Dimension(cols * PopKit.u(96), PopKit.u(52)));
+        String[] hints = {"min", "sec", "inc"};
+        PopKit.Field[] fields = {min, sec, inc};
+        for (int i = 0; i < 3; i++) {
+            fields[i].text.setToolTipText(i == 0 ? "Minutes" : i == 1 ? "Seconds" : "Seconds added after each move");
+            customRow.add(withHint(fields[i], hints[i]));
+        }
+        Runnable applyCustom = () -> {
+            int m = numberIn(min.text.getText()), sc = numberIn(sec.text.getText()), in = numberIn(inc.text.getText());
+            int total = m * 60 + sc;
+            if (total <= 0) {
+                min.setError(true);                  // red ring and a shake
+                min.text.requestFocusInWindow();
+                return;
+            }
+            selectedPreset = new TimePreset(customTimeLabel(total, in), total, in);
+            updateTimeUI();
+            collapseTimeControl();
+            if (afterPick != null) afterPick.run();
+        };
+        inc.text.addActionListener(e -> applyCustom.run());
+        customRow.add(PopKit.gold("Use", applyCustom));
+        all.add(customRow);
+        return all;
+    }
+
+    /** "1 MIN" -> "1 min", "20 SEC | 1" -> "20 sec | 1" (the tiles' wording). */
+    private static String shortTime(String label) {
+        return label.replace("MIN", "min").replace("SEC", "sec").replace("DAYS", "days").replace("DAY", "day")
+                .replace("HR", "hr");
+    }
+
+    private static int numberIn(String s) {
+        try {
+            return Math.max(0, Integer.parseInt(s.trim()));
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    /** A field with its grey hint ("min") showing while it's empty. */
+    private static JComponent withHint(PopKit.Field f, String hint) {
+        JLabel h = new JLabel(hint);
+        h.setFont(PopKit.ui(15, 500));
+        h.setForeground(new Color(110, 108, 120));
+        f.add(h, BorderLayout.EAST);
+        Runnable sync = () -> h.setVisible(f.text.getText().isEmpty());
+        f.text.getDocument().addDocumentListener(new javax.swing.event.DocumentListener() {
+            @Override public void insertUpdate(javax.swing.event.DocumentEvent e) { sync.run(); }
+            @Override public void removeUpdate(javax.swing.event.DocumentEvent e) { sync.run(); }
+            @Override public void changedUpdate(javax.swing.event.DocumentEvent e) { }
+        });
+        return f;
     }
 
     private static JLabel sectionLabel(String text) {
@@ -2478,49 +2502,14 @@ public class OnlinePanel extends JPanel {
 
     private boolean showLaunchDialog(String mode, boolean supported) {
         Window owner = SwingUtilities.getWindowAncestor(this);
-        JDialog dialog = new BigPopup.InDialog(owner, mode, Dialog.ModalityType.APPLICATION_MODAL);
-        dialog.setUndecorated(true);
-
-        CreamCard card = new CreamCard();
-        card.setLayout(new BorderLayout());
-        card.setBorder(new EmptyBorder(24, 30, 24, 30));
-
-        JPanel copy = transparent();
-        copy.setLayout(new BoxLayout(copy, BoxLayout.Y_AXIS));
-        JLabel title = new JLabel(selectedVariant + (supported ? "" : " (SOON)"));
-        title.setFont(MainMenu.variantDisplayFont(28f));
-        title.setForeground(TEXT_DARK);
-        title.setAlignmentX(Component.CENTER_ALIGNMENT);
-        JLabel detail = new JLabel(
-                mode.toUpperCase() + "  |  " + selectedPreset.label
-                        + "  |  " + ipField.getText().trim() + ":" + portField.getText().trim());
-        detail.setFont(UiFonts.uiRegular(14f));
-        detail.setForeground(TEXT_MUTED);
-        detail.setAlignmentX(Component.CENTER_ALIGNMENT);
-        copy.add(title);
-        copy.add(Box.createVerticalStrut(12));
-        copy.add(detail);
-        card.add(copy, BorderLayout.CENTER);
-
-        JPanel actions = transparent(new GridLayout(1, 2, 12, 0));
-        actions.setBorder(new EmptyBorder(20, 0, 0, 0));
-        final boolean[] accepted = { false };
-        JButton cancel = compactDialogButton("CANCEL");
-        JButton confirm = compactDialogButton(supported ? mode.toUpperCase() : "CLOSE");
-        cancel.addActionListener(event -> dialog.dispose());
-        confirm.addActionListener(event -> {
-            accepted[0] = supported;
-            dialog.dispose();
-        });
-        actions.add(cancel);
-        actions.add(confirm);
-        card.add(actions, BorderLayout.SOUTH);
-
-        dialog.setContentPane(card);
-        dialog.setSize(560, 220);
-        dialog.setLocationRelativeTo(owner);
-        dialog.setVisible(true);
-        return accepted[0];
+        String title = selectedVariant + (supported ? "" : " (soon)");
+        String detail = mode + " \u00B7 " + shortTime(selectedPreset.label)
+                + " \u00B7 " + ipField.getText().trim() + ":" + portField.getText().trim();
+        if (!supported) {
+            BigPopup.info(owner, BigPopup.Tone.PRIMARY, BigPopup.Icon.INFO, title, detail, "Close");
+            return false;
+        }
+        return BigPopup.confirm(owner, BigPopup.Tone.PRIMARY, BigPopup.Icon.QUESTION, title, detail, mode, "Cancel");
     }
 
     private JButton compactDialogButton(String text) {
@@ -2541,6 +2530,8 @@ public class OnlinePanel extends JPanel {
     // "No game found with code ...") also show inside it, since the main
     // screen's status line is hidden behind the popup.
     private JLabel popupStatusLabel;
+    /** The Private game popup's status line (slides in), while it's open. */
+    private PopKit.Note popupNote;
 
     // Progress messages ("Hosting...", "Looking for game...") go to the
     // main screen's status line only -- the popup already shows that with
@@ -2554,6 +2545,10 @@ public class OnlinePanel extends JPanel {
     }
 
     private void showPopupStatus(String message) {
+        if (popupNote != null) {
+            popupNote.say(message);
+            return;
+        }
         JLabel label = popupStatusLabel;
         if (label == null) return;
         boolean show = message != null && !message.isBlank();
@@ -3257,17 +3252,77 @@ public class OnlinePanel extends JPanel {
      * Challenge a friend: hosts a private game (the variant and clock picked on this screen)
      * and sends them its code. A small popup waits until they join, decline or it times out.
      */
+    /**
+     * Friends > Challenge: a panel on top of everything with every mode on the left and every
+     * clock on the right (Classic picked to begin with). Picking a clock sends the challenge
+     * at once.
+     */
+    void openChallengeSetup(String friendUid, String friendName) {
+        if (ScheduledGame.blocksOtherGames(this)) return;
+        Window owner = SwingUtilities.getWindowAncestor(this);
+        if (owner == null) for (Frame f : Frame.getFrames()) if (f instanceof MainMenu && f.isShowing()) owner = f;
+        String keepVariant = selectedVariant;
+        selectedVariant = "Classic";
+
+        BigPopup.InDialog panel = PopKit.dialog(owner, "Challenge");
+        Window win = owner;
+        int maxH = Math.max(PopKit.u(260), Math.round((win == null ? 1000 : win.getHeight()) * 0.92f - PopKit.u(330)));
+        // left: every mode (picking one just selects it); right: every clock (picking one sends it)
+        boolean[] picked = {false};
+        JScrollPane modeScroll = PopKit.scroller(variantTiles(1, null), maxH);
+        PopKit.Frame[] frameRef = new PopKit.Frame[1];
+        JScrollPane clockScroll = PopKit.scroller(timeGrid(3, () -> {
+            // the swords clash, then the challenge goes out
+            picked[0] = true;
+            if (frameRef[0] != null) frameRef[0].clash();
+            AcctKit.later(300, panel::dispose);
+        }, PopKit.uf(40), true), maxH);
+        modeScroll.setPreferredSize(new Dimension(PopKit.u(320), maxH));
+        clockScroll.setPreferredSize(new Dimension(PopKit.u(330), maxH));
+        JPanel columns = transparent(new BorderLayout(PopKit.u(22), 0));
+        JPanel left = transparent(new BorderLayout(0, PopKit.u(8)));
+        left.add(PopKit.label("Mode", PopKit.Glyph.BOARD), BorderLayout.NORTH);
+        left.add(modeScroll, BorderLayout.CENTER);
+        JPanel right = transparent(new BorderLayout(0, PopKit.u(8)));
+        right.add(PopKit.label("Time control", PopKit.Glyph.CLOCK), BorderLayout.NORTH);
+        right.add(clockScroll, BorderLayout.CENTER);
+        columns.add(left, BorderLayout.WEST);
+        columns.add(right, BorderLayout.CENTER);
+        columns.putClientProperty(PopKit.OWN_INTRO, Boolean.TRUE);
+        updateTimeUI();
+        PopKit.Frame frame = new PopKit.Frame(PopKit.u(760), PopKit.Glyph.SWORDS, null, "Challenge " + friendName,
+                "Pick a mode, then a clock: the challenge goes out straight away.", columns,
+                PopKit.row(PopKit.dark("Cancel", panel::dispose)), panel::dispose);
+        frameRef[0] = frame;
+        PopKit.show(panel, frame, owner);                        // (blocks until closed)
+
+        if (!picked[0]) {
+            selectedVariant = keepVariant;
+            updateVariantUI();
+            updateTimeUI();
+            return;
+        }
+        updateVariantUI();
+        updateTimeUI();
+        challengeFriend(friendUid, friendName);
+    }
+
     void challengeFriend(String friendUid, String friendName) {
+        if (ScheduledGame.blocksOtherGames(this)) return;
         if (!isSupportedVariant()) {
-            setStatus(selectedVariant + " can't be played online yet. Pick another variant first.");
+            BigPopup.info(this, BigPopup.Tone.PRIMARY, BigPopup.Icon.INFO, "Not online yet",
+                    selectedVariant + " can't be played online yet. Pick another mode.", "OK");
             return;
         }
         String code = randomLobbyCode();
         final boolean[] connected = {false};
         final JDialog[] waitRef = {null};
+        final ScheduledGame[] scheduled = {null};
         onHostConnected = () -> {
             connected[0] = true;
+            ScheduledGame.started();
             if (waitRef[0] != null) waitRef[0].dispose();
+            BigPopup.closeAllModal();            // nothing left in front of the game
         };
         onHostFailed = () -> { if (waitRef[0] != null) waitRef[0].dispose(); };
         if (!doHost(false, code)) {
@@ -3286,68 +3341,79 @@ public class OnlinePanel extends JPanel {
         }, "send-challenge");
         send.setDaemon(true);
         send.start();
-        setProgressStatus("Challenged " + friendName + " to " + variant + " " + clock.label + ". Waiting for them...");
 
-        // the waiting popup
+        // the waiting card
         Window owner = SwingUtilities.getWindowAncestor(this);
         JDialog wait = new BigPopup.InDialog(owner, "Challenge", Dialog.ModalityType.MODELESS);
         waitRef[0] = wait;
         wait.setUndecorated(true);
-        JPanel c = PlayerCard.roundPanel();
-        c.setLayout(new BorderLayout(0, 14));
-        c.setBorder(new EmptyBorder(24, 28, 22, 28));
-        JLabel t = new JLabel("Challenging " + friendName);
-        t.setFont(MainMenu.variantDisplayFont(26f));
-        t.setForeground(UiTheme.c(28, 22, 14));
-        c.add(t, BorderLayout.NORTH);
-        JLabel body = new JLabel("<html><div style='width:340px'>" + variant + " · " + clock.label
-                + "<br>Waiting for them to accept...<br><br><span style='font-size:90%'>To play a different variant or clock, "
-                + "cancel, pick them on this screen, then challenge again.</span></div></html>");
-        body.setFont(UiFonts.subtext(16f));
-        body.setForeground(UiTheme.c(130, 117, 98));
-        c.add(body, BorderLayout.CENTER);
-        PlayerCard.CardButton cancel = new PlayerCard.CardButton("Cancel", false);
-        c.add(cancel, BorderLayout.SOUTH);
+        ChallengeUi.WaitCard c = new ChallengeUi.WaitCard(friendName, titleCase(variant), clock.label);
         wait.setContentPane(c);
         wait.pack();
-        try { wait.setShape(new java.awt.geom.RoundRectangle2D.Float(0, 0, wait.getWidth(), wait.getHeight(), 22, 22)); } catch (Exception ignored) { }
+        try { wait.setShape(new java.awt.geom.RoundRectangle2D.Float(0, 0, wait.getWidth(), wait.getHeight(), 28, 28)); } catch (Exception ignored) { }
         wait.setLocationRelativeTo(owner);
 
         final long started = System.currentTimeMillis();
         final long[] goneSince = {0};
-        Timer poll = new Timer(3000, null);
-        Runnable giveUp = () -> {
-            poll.stop();
+        Timer poll = new Timer(2000, null);
+        Runnable stopHosting = () -> {
             if (connected[0]) return;
             onHostConnected = null;
             onHostFailed = null;
             closeCurrentConnection();
+        };
+        Runnable giveUp = () -> {
+            poll.stop();
+            if (connected[0]) return;
+            stopHosting.run();
             Thread w = new Thread(() -> Friends.withdrawChallenge(friendUid), "withdraw-challenge");
             w.setDaemon(true);
             w.start();
-            wait.dispose();
         };
-        cancel.addActionListener(e -> {
+        c.cancel.addActionListener(e -> {
             SoundManager.playExtraSound("tap.wav");
             giveUp.run();
-            setProgressStatus("Challenge cancelled.");
+            wait.dispose();
+        });
+        // Back (once scheduled, or once it's off): close the card; a scheduled game carries on
+        c.back.addActionListener(e -> {
+            SoundManager.playExtraSound("tap.wav");
+            wait.dispose();
+            if (scheduled[0] != null) scheduled[0].cardClosed(getRootPane() != null ? getRootPane()
+                    : owner instanceof JFrame ? ((JFrame) owner).getRootPane() : null);
         });
         poll.addActionListener(e -> {
-            if (connected[0] || !wait.isDisplayable()) { poll.stop(); return; }
-            new SwingWorker<Boolean, Void>() {
-                @Override protected Boolean doInBackground() { return Friends.challengeStillOpen(friendUid); }
+            if (connected[0] || scheduled[0] != null || !wait.isDisplayable()) { poll.stop(); return; }
+            new SwingWorker<Object[], Void>() {
+                @Override protected Object[] doInBackground() throws Exception {
+                    boolean open = Friends.challengeStillOpen(friendUid);
+                    Map<String, Object> sch = open ? null : Friends.schedule(FirebaseLink.accountId(), friendUid);
+                    return new Object[] {open, sch};
+                }
+                @SuppressWarnings("unchecked")
                 @Override protected void done() {
                     boolean open;
-                    try { open = get(); } catch (Exception ex) { open = true; }
+                    Map<String, Object> sch = null;
+                    try { Object[] r = get(); open = (Boolean) r[0]; sch = (Map<String, Object>) r[1]; }
+                    catch (Exception ex) { open = true; }
+                    if (connected[0] || scheduled[0] != null) return;
+                    // they chose Schedule: the game waits for theirs to end
+                    if (sch != null && "scheduled".equals(FirebaseLink.str(sch.get("state")))) {
+                        poll.stop();
+                        scheduled[0] = ScheduledGame.scheduledAsHost(friendUid, friendName, titleCase(variant), clock.label,
+                                stopHosting, () -> c.showOff(friendName + " cancelled the game."));
+                        c.showScheduled();
+                        return;
+                    }
                     long now = System.currentTimeMillis();
                     if (!open && goneSince[0] == 0) goneSince[0] = now;
-                    if (connected[0]) return;
-                    if (goneSince[0] != 0 && now - goneSince[0] > 15_000) {
+                    // the invite went away without them joining: they said no
+                    if (goneSince[0] != 0 && now - goneSince[0] > 9_000) {
                         giveUp.run();
-                        setProgressStatus(friendName + " didn't join this time.");
+                        c.showOff(ChallengeUi.declinedLine(friendName));
                     } else if (now - started > Friends.CHALLENGE_MAX_AGE_MS) {
                         giveUp.run();
-                        setProgressStatus(friendName + " didn't answer the challenge.");
+                        c.showOff(ChallengeUi.timedOutLine(friendName));
                     }
                 }
             }.execute();
@@ -3356,11 +3422,37 @@ public class OnlinePanel extends JPanel {
         wait.setVisible(true);
     }
 
-    /** Accepted a friend's challenge: join their game by its code (variant and clock come with it). */
-    void joinChallenge(String code) {
+    /** Why the last join didn't work (shown in "Game unavailable"), or null. */
+    private volatile String lastJoinProblem;
+
+    /**
+     * Accepted a friend's challenge: join their game by its code (variant and clock come with
+     * it). {@code onFail} gets the reason, in words for the player, if it can't be joined.
+     */
+    void joinChallenge(String code, java.util.function.Consumer<String> onFail) {
         onHostConnected = null;
-        onHostFailed = null;
-        doJoinByCode(false, code);
+        lastJoinProblem = null;
+        onHostFailed = () -> { if (onFail != null) onFail.accept(unavailableReason(lastJoinProblem)); };
+        if (!doJoinByCode(false, code)) {
+            onHostFailed = null;
+            if (onFail != null) onFail.accept(unavailableReason(null));
+        }
+    }
+
+    /** The reason a game couldn't be joined, as the "Game unavailable" popup says it. */
+    private static String unavailableReason(String problem) {
+        String p = problem == null ? "" : problem;
+        String l = p.toLowerCase(Locale.ROOT);
+        if (l.contains("already started") || l.contains("already joined")) {
+            return "Someone has already joined this game. If you're signed in on another computer, "
+                    + "the game may have started there.";
+        }
+        if (l.contains("no game found") || l.contains("no game is being hosted")) {
+            return "This game isn't there any more. Your friend may have cancelled it.";
+        }
+        if (l.contains("your own game")) return "That's your own game. You can't play against yourself.";
+        if (l.contains("blocked")) return "That game is hosted by a player you blocked.";
+        return p.isBlank() ? "That game isn't available any more." : p;
     }
 
     private static String randomLobbyCode() {
@@ -3718,9 +3810,20 @@ public class OnlinePanel extends JPanel {
         // snapping.
         private HoverFader dimFade;
 
+        /** Locked (banned from Join Game): greyed with a padlock, but still clickable to say why. */
+        private boolean locked;
+
+        void setLocked(boolean locked) {
+            if (this.locked == locked) return;
+            this.locked = locked;
+            setToolTipText(locked ? "You're banned from Join Game. Click to see why." : null);
+            repaint();
+        }
+
         @Override
         public void paint(Graphics graphics) {
             float d = dimFade != null ? dimFade.value() : (isEnabled() ? 0f : 1f);
+            if (locked) d = Math.max(d, 0.75f);
             if (d <= 0.001f) {
                 super.paint(graphics);
                 return;
@@ -3853,6 +3956,20 @@ public class OnlinePanel extends JPanel {
             int titleEnd = paintVariantStyleTile(g2, w, h, hover.value(), chevronT,
                     iconKind == ICON_CLOCK ? TILE_ICON_CLOCK : TILE_ICON_PLUG,
                     title, subtitle);
+            if (locked) {
+                // a padlock in a soft circle at the right end
+                float hr = h / 108f;
+                int d = Math.round(54 * hr), cx = w - Math.round(46 * hr) - d / 2;
+                g2.setColor(new Color(60, 48, 36, 30));
+                g2.fillOval(cx - d / 2, cy - d / 2, d, d);
+                Graphics2D gl = (Graphics2D) g2.create();
+                gl.translate(cx, cy + Math.round(5 * hr));
+                gl.scale(hr * 1.05, hr * 1.05);
+                gl.setColor(new Color(60, 48, 36));
+                gl.setStroke(new BasicStroke(2.6f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                BannerButton.drawLockIcon(gl, 0, -2);
+                gl.dispose();
+            }
             if (searching) {
                 float hRatio = h / 108f;
                 int dot = Math.max(5, Math.round(6 * hRatio));

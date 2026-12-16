@@ -1322,27 +1322,41 @@ abstract class ChessGameLayout extends ChessGameResults {
     TitleTagLabel theirTag = localIsWhite ? topTitleTag : bottomTitleTag;
     if (myTag != null) myTag.setRating(myRating);
     if (theirTag != null) theirTag.setRating(theirRating);
-    // flags: yours from your settings, theirs from their account (looked up once)
+    // flags: both from the players' accounts, followed live (a change shows straight away);
+    // what was last seen shows at once meanwhile, so the flags don't blink or swap
     if (AppSettings.showFlags() && !spectateMode) {
-        String uid = networkManager == null ? null : networkManager.opponentUid();
-        if (uid != null && !uid.equals(opponentCountryFor)) {
-            opponentCountryFor = uid;
-            opponentCountry = null;
-            Thread t = new Thread(() -> {
-                // the same account on both sides (two copies open): it's my own flag
-                boolean sameAccount = false;
-                try { sameAccount = FirebaseLink.signedInToAccount() && uid.equals(FirebaseLink.uid()); } catch (Exception ignored) { }
-                String c = sameAccount ? CountryFlags.mine() : CountryFlags.of(uid);
-                if (c == null) System.err.println("Online: no country on the opponent's account (or the database rules haven't been published)");
-                if (c != null) SwingUtilities.invokeLater(() -> {
-                    if (uid.equals(opponentCountryFor)) { opponentCountry = c; setupPlayerLabels(); }
-                });
-            }, "opponent-country");
-            t.setDaemon(true);
-            t.start();
+        String myUid = null;
+        try { if (FirebaseLink.signedInToAccount()) myUid = FirebaseLink.uid(); } catch (Exception ignored) { }
+        if (!java.util.Objects.equals(myUid, myCountryFor)) {
+            if (myCountryWatch != null) myCountryWatch.stop();
+            myCountryWatch = null;
+            myCountryFor = myUid;
+            myCountry = myUid == null ? null : CountryFlags.lastKnown(myUid);
+            if (myUid != null) {
+                final String id = myUid;
+                myCountryWatch = CountryFlags.watch(id, c -> SwingUtilities.invokeLater(() -> {
+                    if (!id.equals(myCountryFor) || java.util.Objects.equals(c, myCountry)) return;
+                    myCountry = c;
+                    setupPlayerLabels();
+                }));
+            }
         }
-        applyFlags(FirebaseLink.signedInToAccount() ? CountryFlags.mine() : null,
-                AppSettings.focusMode() ? null : opponentCountry);
+        String uid = networkManager == null ? null : networkManager.opponentUid();
+        if (!java.util.Objects.equals(uid, opponentCountryFor)) {
+            if (opponentCountryWatch != null) opponentCountryWatch.stop();
+            opponentCountryWatch = null;
+            opponentCountryFor = uid;
+            opponentCountry = uid == null ? null : CountryFlags.lastKnown(uid);
+            if (uid != null) {
+                final String id = uid;
+                opponentCountryWatch = CountryFlags.watch(id, c -> SwingUtilities.invokeLater(() -> {
+                    if (!id.equals(opponentCountryFor) || java.util.Objects.equals(c, opponentCountry)) return;
+                    opponentCountry = c;
+                    setupPlayerLabels();
+                }));
+            }
+        }
+        applyFlags(myCountry, AppSettings.focusMode() ? null : opponentCountry);
     }
     refreshCapturedMaterialUI();
 }

@@ -38,12 +38,12 @@ final class UsernameLogin {
     /** The email for this username, unlocked with the password. */
     static String emailFor(String typed, char[] password) throws Problem {
         String u = typed == null ? "" : typed.trim().replaceFirst("^@", "").toLowerCase(Locale.ROOT);
-        if (!u.matches("[a-z0-9_]{3,20}")) throw new Problem(400, "Type your email or your username.");
+        if (!u.matches(AccountApiClient.USERNAME_RULE)) throw new Problem(400, "Type your email or your username.");
         Map<String, Object> key;
         try {
-            key = FirebaseLink.asMap(FirebaseLink.get(PATH + u));
+            key = FirebaseLink.asMap(FirebaseLink.getPublic(PATH + u));
             if (key.isEmpty()) {
-                Object owner = FirebaseLink.get("usernames/" + u);
+                Object owner = FirebaseLink.getPublic("usernames/" + u);
                 if (!(owner instanceof String)) throw new Problem(401, "Wrong username or password.");
                 throw new Problem(400, "Sign in with your email this one time, then your username works too.");
             }
@@ -74,7 +74,7 @@ final class UsernameLogin {
     static void save(String username, String email, char[] password) {
         if (username == null || email == null || password == null || password.length == 0) return;
         String u = username.trim().toLowerCase(Locale.ROOT);
-        if (!u.matches("[a-z0-9_]{3,20}")) return;
+        if (!u.matches(AccountApiClient.USERNAME_RULE)) return;
         try {
             byte[] salt = new byte[16], iv = new byte[12];
             RANDOM.nextBytes(salt);

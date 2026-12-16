@@ -2652,94 +2652,71 @@ public class AnalysisGame extends JFrame {
 
     /** The Import PGN dialog: a paste box, inline errors, Cancel / Load. */
     private void showPgnDialog() {
-        JPanel card = new JPanel(new BorderLayout(0, 22));
-        card.setBorder(BorderFactory.createEmptyBorder(48, 56, 46, 56));
-        card.setPreferredSize(new Dimension(760, 600));
-
-        JPanel head = new JPanel();
-        head.setOpaque(false);
-        head.setLayout(new BoxLayout(head, BoxLayout.Y_AXIS));
-        JLabel title = AnalysisTheme.title("IMPORT PGN", 40f);
-        JComponent sub = new AnalysisTheme.WrapText("Paste moves or a whole game. Variations in brackets are kept.", 640, AnalysisTheme.text(20f), AnalysisTheme.TEXT_MUTED);
-        title.setAlignmentX(Component.LEFT_ALIGNMENT);
-        sub.setAlignmentX(Component.LEFT_ALIGNMENT);
-        head.add(title);
-        head.add(Box.createVerticalStrut(12));
-        head.add(sub);
-
         JTextArea area = new JTextArea();
         area.setLineWrap(true);
         area.setWrapStyleWord(true);
-        area.setFont(AnalysisTheme.medium(19f));
-        area.setForeground(AnalysisTheme.TEXT_DARK);
-        area.setCaretColor(AnalysisTheme.GOLD_EDGE);
-        area.setSelectionColor(AnalysisTheme.SELECTED_BG);
+        area.setFont(PopKit.ui(15, 500));
+        area.setForeground(Color.WHITE);
+        area.setCaretColor(PopKit.GOLD);
+        area.setSelectionColor(new Color(226, 170, 22, 90));
+        area.setSelectedTextColor(Color.WHITE);
         area.setOpaque(false);
-        area.setBorder(BorderFactory.createEmptyBorder(16, 18, 16, 18));
-        JScrollPane areaScroll = AnalysisTheme.scroll(area, null);
-        JLabel error = new JLabel(" ");
-        error.setFont(AnalysisTheme.medium(17f));
-        error.setForeground(AnalysisTheme.RED);
-        JComponent[] wellRef = new JComponent[1];
-        AnalysisTheme.Fader focus = new AnalysisTheme.Fader(() -> { if (wellRef[0] != null) wellRef[0].repaint(); }, 160f);
+        area.setBorder(BorderFactory.createEmptyBorder(PopKit.u(14), PopKit.u(16), PopKit.u(14), PopKit.u(16)));
+        JScrollPane areaScroll = PopKit.scroller(area, PopKit.u(260));
+        areaScroll.setPreferredSize(new Dimension(PopKit.u(460), PopKit.u(260)));
+        PopKit.Note error = new PopKit.Note(PopKit.RED);      // slides in when there's a problem
+        boolean[] focused = {false};
         JPanel well = new JPanel(new BorderLayout()) {
             @Override
             protected void paintComponent(Graphics g) {
-                Graphics2D g2 = AnalysisTheme.smooth(g);
-                g2.setColor(AnalysisTheme.SOFT);
-                g2.fillRoundRect(0, 0, getWidth() - 1, getHeight() - 1, 16, 16);
-                boolean bad = !" ".equals(error.getText());
-                g2.setColor(bad ? AnalysisTheme.RED
-                        : AnalysisTheme.blend(AnalysisTheme.CARD_BORDER, AnalysisTheme.GOLD, focus.value()));
-                g2.setStroke(new BasicStroke(1.2f + 0.6f * focus.value()));
-                g2.drawRoundRect(0, 0, getWidth() - 1, getHeight() - 1, 16, 16);
+                Graphics2D g2 = AcctKit.quality(g);
+                float a = PopKit.uf(14) * 2;
+                g2.setColor(PopKit.FIELD);
+                g2.fill(new java.awt.geom.RoundRectangle2D.Float(0, 0, getWidth(), getHeight(), a, a));
+                boolean bad = error.showing();
+                g2.setColor(bad ? PopKit.RED : focused[0] ? PopKit.GOLD : PopKit.LINE);
+                g2.setStroke(new BasicStroke(bad || focused[0] ? PopKit.uf(2) : 1f));
+                float i = bad || focused[0] ? PopKit.uf(1) : 0.5f;
+                g2.draw(new java.awt.geom.RoundRectangle2D.Float(i, i, getWidth() - 2 * i, getHeight() - 2 * i, a, a));
                 g2.dispose();
             }
         };
-        wellRef[0] = well;
         well.setOpaque(false);
         well.add(areaScroll, BorderLayout.CENTER);
         area.addFocusListener(new java.awt.event.FocusAdapter() {
-            @Override public void focusGained(java.awt.event.FocusEvent e) { focus.set(true); }
-            @Override public void focusLost(java.awt.event.FocusEvent e) { focus.set(false); }
+            @Override public void focusGained(java.awt.event.FocusEvent e) { focused[0] = true; well.repaint(); }
+            @Override public void focusLost(java.awt.event.FocusEvent e) { focused[0] = false; well.repaint(); }
         });
         area.getDocument().addDocumentListener(new javax.swing.event.DocumentListener() {
-            private void clear() { if (!" ".equals(error.getText())) { error.setText(" "); well.repaint(); } }
+            private void clear() { if (error.showing()) { error.say(null); well.repaint(); } }
             @Override public void insertUpdate(javax.swing.event.DocumentEvent e) { clear(); }
             @Override public void removeUpdate(javax.swing.event.DocumentEvent e) { clear(); }
             @Override public void changedUpdate(javax.swing.event.DocumentEvent e) { }
         });
-
-        JPanel middle = new JPanel(new BorderLayout(0, 8));
+        JPanel middle = new JPanel(new BorderLayout(0, PopKit.u(8)));
         middle.setOpaque(false);
         middle.add(well, BorderLayout.CENTER);
         middle.add(error, BorderLayout.SOUTH);
 
-        AnalysisTheme.Button cancel = new AnalysisTheme.Button("CANCEL", AnalysisTheme.Kind.MUTED, this::closeWindow);
-        cancel.setFont(AnalysisTheme.display(25f));
-        AnalysisTheme.Button load = new AnalysisTheme.Button("LOAD", AnalysisTheme.Kind.PRIMARY, null);
-        load.setFont(AnalysisTheme.display(25f));
-        load.addActionListener(e -> {
+        ResultCard.Btn[] loadRef = new ResultCard.Btn[1];
+        loadRef[0] = PopKit.purple("Load", () -> {
             String problem = loadPGN(area.getText());
             if (problem == null) {
                 Achievements.onPgnImported();
-                closeWindow();
+                loadRef[0].flashCheck(this::closeWindow);   // a tick, then it closes
             } else {
-                error.setText(problem);
+                error.say(problem);
                 well.repaint();
+                AcctKit.shake(well);
             }
         });
-        JPanel buttons = new JPanel(new GridLayout(1, 2, 16, 0));
-        buttons.setOpaque(false);
-        buttons.setPreferredSize(new Dimension(10, 78));
-        buttons.add(cancel);
-        buttons.add(load);
-
-        card.add(head, BorderLayout.NORTH);
-        card.add(middle, BorderLayout.CENTER);
-        card.add(buttons, BorderLayout.SOUTH);
+        ResultCard.Btn load = loadRef[0];
+        ResultCard.Btn cancel = PopKit.dark("Cancel", this::closeWindow);
+        PopKit.TabFrame frame = new PopKit.TabFrame(PopKit.u(540), PopKit.Glyph.LIST, "Import PGN",
+                "Paste moves or a whole game. Variations in brackets are kept.", middle,
+                PopKit.stack(load, cancel), this::closeWindow);
         SwingUtilities.invokeLater(area::requestFocusInWindow);
-        openWindow(card, null);
+        openKit(frame);
     }
 
     // â”€â”€ called by Board after every move in analysis mode â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
@@ -3599,40 +3576,50 @@ public class AnalysisGame extends JFrame {
                 AnalysisPlayers.name(false), AnalysisPlayers.avatar(false),
                 AnalysisHistoryPanel.decodeEscapes(opening == null ? "" : opening), date);
 
-        JPanel card = new JPanel(new BorderLayout(0, 24));
-        card.setBorder(BorderFactory.createEmptyBorder(40, 48, 40, 48));
-        JLabel t = AnalysisTheme.title("SHARE REVIEW", 40f);
-        card.add(t, BorderLayout.NORTH);
-
         // the picture itself, scaled to fit the screen
         int screenH = overlayHost().getGraphicsConfiguration().getBounds().height;
-        int ph = Math.max(360, Math.min(820, screenH - 330));
+        int ph = Math.max(320, Math.min(740, screenH - 420));
         int pw = Math.round(ph * ShareCard.W / (float) ShareCard.H);
         java.awt.image.BufferedImage preview = AnalysisTheme.downscale(img, pw);
+        AcctKit.Tween[] shineRef = new AcctKit.Tween[1];
         JComponent pic = new JComponent() {
+            // fades and grows in a moment after the panel lands; a light sweeps over it when saved
+            final PopKit.Intro intro = new PopKit.Intro(this, 900);
+            final AcctKit.Tween shine = new AcctKit.Tween(this);
+            { shineRef[0] = shine; }
             @Override protected void paintComponent(Graphics g) {
-                Graphics2D g2 = AnalysisTheme.smooth(g);
-                g2.clip(new java.awt.geom.RoundRectangle2D.Float(0, 0, getWidth(), getHeight(), 24, 24));
-                g2.drawImage(preview, 0, 0, getWidth(), getHeight(), null);
+                float p = PopKit.clamp((intro.ms() - 80f) / 420f);
+                if (p <= 0f) return;
+                Graphics2D g2 = AcctKit.quality(g);
+                g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+                float sc = 0.92f + 0.08f * PopKit.out(p);
+                g2.translate(getWidth() / 2f, getHeight() / 2f);
+                g2.scale(sc, sc);
+                g2.translate(-getWidth() / 2f, -getHeight() / 2f);
+                g2.setComposite(AlphaComposite.SrcOver.derive(PopKit.clamp(p * 1.4f)));
+                java.awt.geom.RoundRectangle2D shape = new java.awt.geom.RoundRectangle2D.Float(0, 0, getWidth(), getHeight(), PopKit.uf(18) * 2, PopKit.uf(18) * 2);
+                g2.setPaint(new TexturePaint(preview, new java.awt.geom.Rectangle2D.Float(0, 0, getWidth(), getHeight())));
+                g2.fill(shape);
+                float sp = shine.value();
+                if (sp > 0f && sp < 1f) {
+                    g2.clip(shape);
+                    float bw = getWidth() * 0.35f, x = -bw + (getWidth() + 2 * bw) * sp;
+                    g2.setPaint(new GradientPaint(x - bw / 2f, 0, new Color(255, 255, 255, 0), x, 0, new Color(255, 255, 255, 110), true));
+                    g2.fill(new java.awt.geom.Rectangle2D.Float(x - bw / 2f, 0, bw, getHeight()));
+                }
                 g2.dispose();
             }
         };
         pic.setPreferredSize(new Dimension(pw, ph));
-        card.add(pic, BorderLayout.CENTER);
-
-        JPanel buttons = new JPanel(new GridLayout(1, 3, 14, 0));
-        buttons.setOpaque(false);
-        buttons.setPreferredSize(new Dimension(10, 70));
-        AnalysisTheme.Button close = new AnalysisTheme.Button("CLOSE", AnalysisTheme.Kind.MUTED, this::closeWindow);
-        AnalysisTheme.Button[] copy = new AnalysisTheme.Button[1];
-        copy[0] = new AnalysisTheme.Button("COPY", AnalysisTheme.Kind.SECONDARY, () -> {
+        ResultCard.Btn[] copy = new ResultCard.Btn[1];
+        copy[0] = PopKit.dark("Copy", () -> {
             boolean ok = ShareCard.copy(img);
-            copy[0].setText(ok ? "COPIED!" : "COULDN'T COPY");
-            Timer back = new Timer(1600, e -> copy[0].setText("COPY"));
+            copy[0].setText(ok ? "Copied!" : "Couldn't copy");
+            Timer back = new Timer(1600, e -> copy[0].setText("Copy"));
             back.setRepeats(false);
             back.start();
         });
-        AnalysisTheme.Button save = new AnalysisTheme.Button("SAVE IMAGE", AnalysisTheme.Kind.PRIMARY, () -> {
+        ResultCard.Btn save = PopKit.gold("Save image", () -> {
             String stamp = new java.text.SimpleDateFormat("yyyy-MM-dd").format(new java.util.Date(date));
             java.io.File dir = new java.io.File(System.getProperty("user.home"), "Pictures");
             if (!dir.isDirectory()) dir = new java.io.File(System.getProperty("user.home"));
@@ -3644,21 +3631,29 @@ public class AnalysisGame extends JFrame {
             if (!f.getName().toLowerCase().endsWith(".png")) f = new java.io.File(f.getParentFile(), f.getName() + ".png");
             try {
                 javax.imageio.ImageIO.write(img, "png", f);
-                closeWindow();
+                shineRef[0].to(1f, 420, this::closeWindow);      // a light sweeps over it, then it closes
             } catch (Exception ex) {
                 GameDialogs.info(activeWindow, "Couldn't save", String.valueOf("Couldn't save the picture: " + ex.getMessage()));
             }
         });
-        for (AnalysisTheme.Button b : new AnalysisTheme.Button[]{close, copy[0], save}) {
-            b.setFont(AnalysisTheme.display(23f));
-            buttons.add(b);
-        }
-        card.add(buttons, BorderLayout.SOUTH);
-        openWindow(card, null);
+        pic.putClientProperty(PopKit.OWN_INTRO, Boolean.TRUE);
+        PopKit.Frame frame = new PopKit.Frame(Math.max(PopKit.u(460), pw + 2 * PopKit.u(34)), PopKit.Glyph.SHARE, null,
+                "Share review", "Copy the picture or save it to your computer.", pic,
+                PopKit.row(PopKit.dark("Close", this::closeWindow), copy[0], save), this::closeWindow);
+        openKit(frame);
     }
 
     /** The popup window currently open (see {@link #openWindow}), if any. */
     private JDialog activeWindow;
+
+    /** Opens one of the redesigned panels ({@link PopKit}) the same way: blocks until it closes. */
+    private void openKit(JComponent frame) {
+        Window owner = overlayHost();
+        BigPopup.InDialog d = PopKit.dialog(owner, "");
+        activeWindow = d;
+        PopKit.show(d, frame, owner);
+        if (activeWindow == d) activeWindow = null;
+    }
 
     private void closeWindow() {
         if (activeWindow != null) activeWindow.dispose();
@@ -3780,50 +3775,20 @@ public class AnalysisGame extends JFrame {
      * fast, Standard = adds Great/Brilliant detection). Clicking a tile starts it.
      */
     private void chooseReviewTier(java.util.function.Consumer<Boolean> onChoice) {
-        // sized to almost fill the popup (a 16:9 card, 70% of the screen): everything is laid
-        // out for a 1344-wide card and scaled to the real one
-        Window host = overlayHost();
-        Rectangle screen = host != null && host.getGraphicsConfiguration() != null
-                ? host.getGraphicsConfiguration().getBounds()
-                : new Rectangle(Toolkit.getDefaultToolkit().getScreenSize());
-        float k = Math.min(screen.width * 0.70f, screen.height * 0.70f * 16f / 9f) / 1344f;
-        java.util.function.IntUnaryOperator s = v -> Math.round(v * k);
-
-        JPanel card = new JPanel(new BorderLayout(0, s.applyAsInt(26)));
-        card.setBorder(BorderFactory.createEmptyBorder(s.applyAsInt(40), s.applyAsInt(56), s.applyAsInt(40), s.applyAsInt(56)));
-        JPanel head = new JPanel();
-        head.setOpaque(false);
-        head.setLayout(new BoxLayout(head, BoxLayout.Y_AXIS));
-        JLabel t = AnalysisTheme.title("GAME REVIEW", 58f * k);
-        t.setHorizontalAlignment(SwingConstants.CENTER);
-        t.setAlignmentX(Component.CENTER_ALIGNMENT);
-        JLabel m = new JLabel("How deep should the engine look?", SwingConstants.CENTER);
-        m.setFont(AnalysisTheme.text(30f * k));
-        m.setForeground(AnalysisTheme.TEXT_MUTED);
-        m.setAlignmentX(Component.CENTER_ALIGNMENT);
-        head.add(t);
-        head.add(Box.createVerticalStrut(s.applyAsInt(14)));
-        head.add(m);
-        card.add(head, BorderLayout.NORTH);
-
         final Boolean[] choice = {null};
-        JPanel options = new JPanel(new GridLayout(1, 2, s.applyAsInt(28), 0));
+        JPanel options = new JPanel(new GridLayout(1, 2, PopKit.u(14), 0));
         options.setOpaque(false);
-        options.setPreferredSize(new Dimension(s.applyAsInt(1148), s.applyAsInt(364)));
+        options.setPreferredSize(new Dimension(PopKit.u(620), PopKit.u(200)));
         options.add(new TierTile("CLASSIC", "QUICK", Review.MoveClass.BEST,
                 "Best to Blunder, Book, Forced and Miss.",
                 () -> { choice[0] = Boolean.FALSE; closeWindow(); }));
         options.add(new TierTile("STANDARD", "RECOMMENDED", Review.MoveClass.BRILLIANT,
                 "Slower, and also finds Great and Brilliant moves.",
                 () -> { choice[0] = Boolean.TRUE; closeWindow(); }));
-        card.add(options, BorderLayout.CENTER);
-
-        AnalysisTheme.Button cancel = new AnalysisTheme.Button("CANCEL", AnalysisTheme.Kind.MUTED, this::closeWindow);
-        cancel.setFont(AnalysisTheme.display(32f * k));
-        cancel.setPreferredSize(new Dimension(10, s.applyAsInt(88)));
-        card.add(cancel, BorderLayout.SOUTH);
-
-        openWindow(card, new Dimension(s.applyAsInt(1260), s.applyAsInt(690)));
+        PopKit.Frame frame = new PopKit.Frame(PopKit.u(700), PopKit.Glyph.STAR, null, "Game review",
+                "How deep should the engine look?", options,
+                PopKit.row(PopKit.dark("Cancel", this::closeWindow)), this::closeWindow).purple();
+        openKit(frame);
         if (choice[0] != null) onChoice.accept(choice[0]);
     }
 
@@ -3834,31 +3799,57 @@ public class AnalysisGame extends JFrame {
         private final AnalysisTheme.Fader hover = new AnalysisTheme.Fader(this);
         private final String name, tag, copy;
         private final Review.MoveClass logoClass;
+        /** Rises in after the panel lands (the second one a beat later); its badge pops after. */
+        private final PopKit.Intro intro = new PopKit.Intro(this, 1400);
+        private final float delay;
+        /** Picked: a pulse. The other one fades back. */
+        private final AcctKit.Tween chosen = new AcctKit.Tween(this), faded = new AcctKit.Tween(this);
+        private boolean going;
 
         TierTile(String name, String tag, Review.MoveClass logoClass, String copy, Runnable action) {
             this.name = name;
             this.tag = tag;
             this.copy = copy;
             this.logoClass = logoClass;
+            this.delay = "RECOMMENDED".equalsIgnoreCase(tag) ? 160 : 60;
             setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
             addMouseListener(new java.awt.event.MouseAdapter() {
                 @Override public void mouseEntered(java.awt.event.MouseEvent e) { hover.set(true); }
                 @Override public void mouseExited(java.awt.event.MouseEvent e) { hover.set(false); }
                 @Override public void mouseClicked(java.awt.event.MouseEvent e) {
+                    if (going) return;
+                    going = true;
                     // picking Classic or Standard always starts the review (loading screen
                     // and all): that's what the review sound promises
                     SoundManager.playExtraSound("review.wav");
-                    action.run();
+                    chosen.to(1f, 300);
+                    for (Component c : getParent().getComponents()) {
+                        if (c instanceof TierTile && c != TierTile.this) {
+                            ((TierTile) c).going = true;
+                            ((TierTile) c).faded.to(1f, 240);
+                        }
+                    }
+                    AcctKit.later(300, action);
                 }
             });
         }
 
         @Override
         protected void paintComponent(Graphics g) {
+            float ap = PopKit.clamp((intro.ms() - delay) / 340f);
+            if (ap <= 0f) return;
             Graphics2D g2 = AnalysisTheme.smooth(g);
             int w = getWidth(), h = getHeight();
+            float e = PopKit.back(ap, 1.6f);
+            float cp = chosen.value(), pulse = 1f + 0.05f * (float) Math.sin(cp * Math.PI);
+            g2.translate(w / 2f, h / 2f + (1f - e) * PopKit.uf(18));
+            g2.scale(pulse, pulse);
+            g2.translate(-w / 2f, -h / 2f);
+            float alpha = PopKit.clamp(ap * 1.6f) * (1f - 0.6f * faded.value());
+            if (alpha < 1f) g2.setComposite(AlphaComposite.SrcOver.derive(alpha));
             // laid out for a 364-tall tile, scaled to the real one
             float k = h / 364f;
+            float badge = PopKit.clamp((intro.peek() - delay - 260f) / 300f);
             float t = hover.value();
             boolean rec = "RECOMMENDED".equalsIgnoreCase(tag);
             int arc = Math.round(34 * k);
@@ -3868,15 +3859,14 @@ public class AnalysisGame extends JFrame {
             int bx = 1, by = top - lift, bw = w - 3, bh = h - top - bottom;
             g2.setColor(new Color(0, 0, 0, Math.round(40 + 40 * t)));
             g2.fillRoundRect(bx + 1, top + 4, bw, bh, arc, arc);
-            g2.setColor(AnalysisTheme.blend(rec ? AnalysisTheme.HOVER_BG : AnalysisTheme.SOFT,
-                    AnalysisTheme.SELECTED_BG, t));
+            g2.setColor(AnalysisTheme.blend(PopKit.FIELD, PopKit.CHIP, t));
             g2.fillRoundRect(bx, by, bw, bh, arc, arc);
-            g2.setColor(AnalysisTheme.blend(AnalysisTheme.CARD_BORDER, AnalysisTheme.PURPLE, Math.max(t, rec ? 0.55f : 0f)));
+            g2.setColor(AnalysisTheme.blend(PopKit.LINE, PopKit.PURPLE_LIGHT, Math.max(t, rec ? 0.7f : 0f)));
             g2.setStroke(new BasicStroke(1.5f + 1f * t));
             g2.drawRoundRect(bx, by, bw, bh, arc, arc);
 
             int pad = Math.round(34 * k);
-            int logoSize = Math.round(88 * k);
+            int logoSize = Math.round(88 * k * (1f + 0.1f * t));      // the logo grows a touch on hover
             Image logo = AnalysisTheme.logo(logoClass, logoSize);
 
             // tag pill centred on top, then the logo, name and copy centred under it
@@ -3886,17 +3876,26 @@ public class AnalysisGame extends JFrame {
             int px = bx + (bw - pw) / 2, py = by + pad;
             int cy = py + ph + Math.round(14 * k);               // where the logo starts
             if (logo != null) g2.drawImage(logo, bx + (bw - logoSize) / 2, cy, logoSize, logoSize, null);
-            if (rec) g2.setPaint(new GradientPaint(px, py, AnalysisTheme.PURPLE_TOP, px, py + ph, AnalysisTheme.PURPLE_BOTTOM));
-            else g2.setColor(AnalysisTheme.SOFT_2);
-            g2.fillRoundRect(px, py, pw, ph, ph, ph);
-            g2.setColor(rec ? Color.WHITE : AnalysisTheme.TEXT_MUTED);
-            AnalysisTheme.drawCentered(g2, tag, px + pw / 2, py + ph / 2);
+            // the badge pops in after its card has landed
+            if (badge > 0f) {
+                Graphics2D gb = (Graphics2D) g2.create();
+                float bs = 0.4f + 0.6f * PopKit.back(badge, 2.6f);
+                gb.translate(px + pw / 2f, py + ph / 2f);
+                gb.scale(bs, bs);
+                gb.translate(-(px + pw / 2f), -(py + ph / 2f));
+                gb.setComposite(AlphaComposite.SrcOver.derive(PopKit.clamp(badge * 2f) * alpha));
+                gb.setColor(rec ? PopKit.PURPLE : PopKit.CHIP);
+                gb.fillRoundRect(px, py, pw, ph, ph, ph);
+                gb.setColor(rec ? Color.WHITE : PopKit.SUB);
+                AnalysisTheme.drawCentered(gb, tag, px + pw / 2, py + ph / 2);
+                gb.dispose();
+            }
 
             g2.setFont(AnalysisTheme.display(46f * k));
-            g2.setColor(AnalysisTheme.TEXT_DARK);
+            g2.setColor(Color.WHITE);
             g2.drawString(name, bx + (bw - g2.getFontMetrics().stringWidth(name)) / 2, cy + logoSize + Math.round(62 * k));
             g2.setFont(AnalysisTheme.text(25f * k));
-            g2.setColor(AnalysisTheme.TEXT_MUTED);
+            g2.setColor(PopKit.SUB);
             drawWrapped(g2, copy, bx + pad, cy + logoSize + Math.round(106 * k), bw - 2 * pad, Math.round(34 * k));
             g2.dispose();
         }

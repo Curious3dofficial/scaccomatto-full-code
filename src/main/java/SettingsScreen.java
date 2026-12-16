@@ -1745,8 +1745,10 @@ public class SettingsScreen extends JPanel {
                 rows.add(toggleRow("Mute music and sound effects", "Same as pressing M anywhere",
                         SoundManager.isMuted(), v -> SoundManager.setSoundEnabled(!v)));
                 List<String> devices = SoundManager.outputDevices();
+                // shown by names people recognise ("Monitor or TV (HDMI 1)"), not "NVidia [plughw:0,3]"
+                List<String> deviceLabels = SoundManager.outputDeviceLabels(devices);
                 rows.add(new Row("Output device", "Speakers, headphones or earphones",
-                        new Dropdown(devices.toArray(new String[0]), Math.max(0, devices.indexOf(SoundManager.outputDevice())), null,
+                        new Dropdown(deviceLabels.toArray(new String[0]), Math.max(0, devices.indexOf(SoundManager.outputDevice())), null,
                                 i -> SoundManager.setOutputDevice(devices.get(i))), false));
                 rows.add(new Row("Reconnect sound", "Just plugged in or connected earphones? Moves the sound over",
                         new PillButton("Reconnect", PillButton.Kind.SECONDARY, () -> {
@@ -2149,40 +2151,12 @@ public class SettingsScreen extends JPanel {
     private void confirmDeleteAccount() {
         AccountApiClient.Session session = AccountSession.get();
         if (session == null || session.profile() == null) return;
-        char[] typed = askSecret("Delete account?",
-                "This removes @" + session.profile().username() + ", its rating and everything "
-                        + "stored with it. It can't be undone.<br><br>Type your password to confirm. "
-                        + "Signed up with Google? Type your username instead.",
-                "Delete for good");
-        if (typed == null) return;
-        String token = session.token();
         Window owner = SwingUtilities.getWindowAncestor(this);
-        new SwingWorker<String, Void>() {
-            @Override protected String doInBackground() {
-                try {
-                    new AccountApiClient().deleteAccount(token, typed);
-                    return null;
-                } catch (AccountApiClient.ApiException e) {
-                    return e.getMessage();
-                } catch (Exception e) {
-                    return e.getMessage() == null ? "Something went wrong. Try again." : e.getMessage();
-                } finally {
-                    java.util.Arrays.fill(typed, '\0');
-                }
-            }
-            @Override protected void done() {
-                String problem;
-                try { problem = get(); } catch (Exception e) { problem = "Something went wrong. Try again."; }
-                if (problem != null) {
-                    notice("Not deleted", problem);
-                    return;
-                }
-                AccountPopup.signOutQuietly();
-                rebuildCurrent();
-                notice("Account deleted", "Your account and everything stored with it are gone. "
-                        + "Thanks for playing -- you can always make a new one.");
-            }
-        }.execute();
+        if (!AccountPopup.deleteAccountDialog(owner)) return;     // kept, or it didn't go (said in the panel)
+        AccountPopup.signOutQuietly();
+        rebuildCurrent();
+        notice("Account deleted", "Your account and everything stored with it are gone. "
+                + "Thanks for playing -- you can always make a new one.");
     }
 
     /** Like {@link #ask}, with a hidden text box; returns what was typed, or null if cancelled. */
@@ -2539,7 +2513,7 @@ public class SettingsScreen extends JPanel {
             + "• \"Caketown\" by Matthew Pablo (CC BY-SA 3.0), opengameart.org/content/caketown-cuteplayful\n"
             + "• \"Pleasant Creek\" and \"Curious Critters\" by Matthew Pablo, opengameart.org/users/matthew-pablo\n"
             + "• \"Blueberries\" by Viktor Kraus, opengameart.org/content/blueberries\n"
-            + "The tracks were converted to WAV and trimmed of silence at the ends; the music itself is unchanged.\n"
+            + "The tracks were converted to OGG and trimmed of silence at the ends; the music itself is unchanged.\n"
             + "\n"
             + "Sound effects: the Three-check fuse and glass break come from Pixabay. The Atomic explosion, the book's page-turn, opening and closing sounds, and the Spell Chess teleport and shield sounds were made for Scaccomatto.\n"
             + "\n"
@@ -2607,9 +2581,9 @@ public class SettingsScreen extends JPanel {
             + "alekhinestudios@gmail.com";
 
     private static final String PRIVACY_TEXT =
-            "Last updated: November 2026\n"
+            "Last updated: December 2026\n"
             + "\n"
-            + "Scaccomatto is made by Alekhine Studios (\"we\", \"us\"). This explains what it keeps about you. The short version: you can play without an account, and then everything stays on your computer except what an internet game needs to pass between the two players. If you make an account, we keep only what the account needs, and you can delete it any time.\n"
+            + "Scaccomatto is made by Alekhine Studios (\"we\", \"us\"). This explains what it keeps about you. The short version: you can play without an account, and then everything stays on your computer. Internet games need an account. If you make one, we keep only what the account needs, and you can delete it any time.\n"
             + "\n"
             + "What stays on your computer\n"
             + "• Your settings, achievements and the guest name you play under online (something like \"Guest482913\")\n"
@@ -2620,7 +2594,7 @@ public class SettingsScreen extends JPanel {
             + "When you're both on the same network, the two computers connect straight to each other, without going through us. The other player's computer can see your computer's network (IP) address, as with any direct-connection game. What gets sent is only what the game needs: your guest name, your moves and any chat messages you type.\n"
             + "\n"
             + "Playing someone over the internet\n"
-            + "Internet games are passed between the two players through Google Firebase, a service we use for this. The first time you host or join a game, the app gets a random guest number from Firebase (no name, email or account). While a game is waiting for an opponent, Firebase holds its code, variant and clock. During the game it holds your guest name, your moves and any chat messages, just long enough to pass them on. Each message is removed once the other player has it, and the whole game is deleted when it ends. Unused guest numbers are deleted after 30 days. Like any website, Google's servers see your IP address when the app talks to them. We don't look at games or chat, and we don't keep them.\n"
+            + "Internet games are passed between the two players through Google Firebase, a service we use for this. You need an account for this. While a game is waiting for an opponent, Firebase holds its code, variant and clock. During the game it holds your username, your moves and any chat messages, just long enough to pass them on. Each message is removed once the other player has it, and the whole game is deleted when it ends. Like any website, Google's servers see your IP address when the app talks to them. We don't look at games or chat, and we don't keep them.\n"
             + "\n"
             + "If you make an account\n"
             + "Accounts are optional and run on Google Firebase. We keep: your email address (to sign you in and to reset your password; it's never shown to other players), or your Google sign-in if you used that; your username and profile name; your picture if you add one; your country, if you picked one or let the game guess it (it's shown as a flag next to your name, and you can hide it in Settings > Online Play > Your country); your rating and your number of wins, losses and draws from rated games; your settings and achievements, so they follow you to another computer; and which rated games have been counted. Other signed-in players can see your username, name, picture, country flag and rating, for example on the leaderboard or when you play them. Your password is handled by Google; we never see it.\n"

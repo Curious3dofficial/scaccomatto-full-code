@@ -25,11 +25,12 @@ final class Edition {
     static void onStartup() {
         // closing the app: stop showing as online to friends straight away
         Runtime.getRuntime().addShutdownHook(new Thread(Friends::clearPresence, "presence-off"));
-        // signing out: internet games go back to the anonymous guest, achievements back to
-        // the guest's, and friends stop seeing us online (in that order, as before)
+        // signing out: stop talking to Firebase as the account, achievements go back to
+        // this computer's, and friends stop seeing us online (in that order, as before)
         AccountSession.onSignOut(FirebaseLink::useGuest);
         AccountSession.onSignOut(() -> Achievements.useProfile(null));
         AccountSession.onSignOut(FriendsUi::signedOut);
+        AccountSession.onSignOut(Sanctions::signedOut);
     }
 
     /** After the main menu has been asked to open. */

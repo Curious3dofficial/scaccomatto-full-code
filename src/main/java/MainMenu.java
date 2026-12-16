@@ -669,16 +669,19 @@ public class MainMenu extends JFrame implements ActionListener {
         titleScreen.setListener(new MainMenuScreen.Listener() {
             @Override
             public void onPlay() {
+                if (!UpdateGate.allows(MainMenu.this)) return;
                 showCard("MENU", true);
             }
 
             @Override
             public void onAccount() {
+                if (!UpdateGate.allows(MainMenu.this)) return;
                 AccountPopup.show(MainMenu.this);   // the Account popup (or "coming soon" with no server)
             }
 
             @Override
             public void onSettings() {
+                if (!UpdateGate.allows(MainMenu.this)) return;
                 showEmbeddedScreenDropping(new SettingsScreen(MainMenu.this,
                         MainMenu.this::returnToMenuRising));
             }
@@ -690,6 +693,7 @@ public class MainMenu extends JFrame implements ActionListener {
 
             @Override
             public void onAchievements() {
+                if (!UpdateGate.allows(MainMenu.this)) return;
                 AccountPopup.requireSignIn(MainMenu.this, "LOG IN FOR ACHIEVEMENTS",
                         "Achievements belong to your account. Log in to see your badges "
                         + "and keep track of everything you unlock.",
@@ -746,7 +750,7 @@ public class MainMenu extends JFrame implements ActionListener {
         });
         if (showImmediately) {
             setVisible(true);
-            UpdateNotice.checkLater(this);
+            UpdateGate.check(this, () -> startupIntroRunning);   // an update is required: nothing past the title
         }
         proportionalUiScaler = new ProportionalUiScaler(
                 mainPanel,
@@ -758,11 +762,13 @@ public class MainMenu extends JFrame implements ActionListener {
     }
 
     private void installApplicationTopBar() {
-        JLayeredPane layeredPane = getLayeredPane();
+        // The bar sits on the root pane itself, above the glass pane -- the intro, the
+        // loading screen and the other full-window cover-ups are drawn on the glass pane,
+        // which Swing paints over every layer of the layered pane.
+        JRootPane layeredPane = getRootPane();
         applicationTopBar = new ApplicationTopBar();
-        layeredPane.add(
-                applicationTopBar,
-                Integer.valueOf(JLayeredPane.POPUP_LAYER.intValue() + 20));
+        layeredPane.add(applicationTopBar);
+        layeredPane.setComponentZOrder(applicationTopBar, 0);
 
         ComponentAdapter boundsUpdater = new ComponentAdapter() {
             @Override
@@ -802,11 +808,39 @@ public class MainMenu extends JFrame implements ActionListener {
 
     /**
      * The window's top bar: tucked away above the screen, it glides down when the
-     * pointer touches the top edge and slips away again when it leaves. A dark glass
-     * strip with a soft shadow under it, the app's crown badge and name on the left,
+     * pointer touches the top edge and slips away again when it leaves. A
+     * strip of clear glass with a faint shadow under it, the app's crown badge and name on the left,
      * and drawn (not font) minimise / close buttons on the right that light up softly
      * on hover -- close in red.
      */
+    /** A root pane that keeps the top bar above whatever glass pane gets put in. */
+    @Override
+    protected JRootPane createRootPane() {
+        JRootPane rp = new JRootPane() {
+            @Override
+            public void setGlassPane(Component glass) {
+                super.setGlassPane(glass);
+                raiseTopBar(this);
+            }
+
+            @Override
+            public boolean isOptimizedDrawingEnabled() {
+                // the top bar overlaps the other children -- but only while it's out
+                return super.isOptimizedDrawingEnabled()
+                        && (applicationTopBar == null || !applicationTopBar.isVisible());
+            }
+        };
+        rp.setOpaque(true);
+        return rp;
+    }
+
+    private void raiseTopBar(JRootPane root) {
+        if (applicationTopBar != null && applicationTopBar.getParent() == root
+                && root.getComponentZOrder(applicationTopBar) != 0) {
+            root.setComponentZOrder(applicationTopBar, 0);
+        }
+    }
+
     private final class ApplicationTopBar extends JPanel {
         private static final int BAR_HEIGHT = 52;
         private static final int SHADOW = 16;
@@ -820,6 +854,15 @@ public class MainMenu extends JFrame implements ActionListener {
         private final Timer hideTimer;
         private final java.util.List<BarControl> windowControls = new java.util.ArrayList<>();
         private float revealProgress;
+        /**
+         * How dark the glass is along the bar, one value per TONE_STEP pixels:
+         * 0 = clear glass with black ink (light behind), 1 = dark glass with white ink (dark behind).
+         */
+        private static final int TONE_STEP = 8;
+        private float[] tone = new float[0];
+        private float[] toneTarget = new float[0];
+        private final Timer toneFade;
+        private final Timer toneCheck;
         private float slideStartProgress;
         private float slideTargetProgress;
         private long slideStartedAtNanos;
@@ -845,9 +888,13 @@ public class MainMenu extends JFrame implements ActionListener {
                     int tx = bx + d + 10;
                     int ty = (h + fm.getAscent() - fm.getDescent()) / 2;
                     // the bar stays dark in both themes, so the name stays light: white in dark mode
-                    g2.setColor(new Color(255, 255, 255, 160));       // a soft light edge under the name on the glass
-                    g2.drawString("Scaccomatto", tx + 1, ty + 1);
-                    g2.setColor(new Color(30, 32, 44));                // dark ink on the light glass
+                    // black ink with a light halo on clear glass; white ink with a dark halo on dark glass
+                    float darkness = toneAround(this);
+                    g2.setColor(blendTop(UiTheme.raw(255, 255, 255, 120), UiTheme.raw(0, 0, 0, 140), darkness, true));
+                    for (int ox = -2; ox <= 2; ox++)
+                        for (int oy = -2; oy <= 2; oy++)
+                            if ((ox != 0 || oy != 0) && ox * ox + oy * oy <= 5) g2.drawString("Scaccomatto", tx + ox, ty + oy);
+                    g2.setColor(blendTop(UiTheme.raw(0, 0, 0), UiTheme.raw(255, 255, 255), darkness));
                     g2.drawString("Scaccomatto", tx, ty);
                     g2.dispose();
                 }
@@ -861,10 +908,80 @@ public class MainMenu extends JFrame implements ActionListener {
             controls.add(createWindowControl(true, "Quit", MainMenu.this::showExitConfirmationDialog));
             add(controls, BorderLayout.EAST);
 
-            slideTimer = new Timer(8, event -> updateSlide());
+            slideTimer = new Timer(15, event -> updateSlide());
             slideTimer.setCoalesce(true);
             hideTimer = new Timer(HIDE_DELAY_MS, event -> animateTo(0f));
             hideTimer.setRepeats(false);
+            toneFade = new Timer(16, event -> {
+                boolean moving = false;
+                for (int i = 0; i < tone.length && i < toneTarget.length; i++) {
+                    float tg = toneTarget[i];
+                    // eases toward the new tone (a fixed step looked like it was ticking)
+                    float nv = tone[i] + (tg - tone[i]) * 0.18f;
+                    tone[i] = Math.abs(tg - nv) < 0.004f ? tg : nv;
+                    if (tone[i] != tg) moving = true;
+                }
+                repaint();
+                if (!moving) ((Timer) event.getSource()).stop();
+            });
+            // looks again often, so the glass keeps up with the turning picture behind it
+            toneCheck = new Timer(220, event -> {
+                if (revealProgress > 0f && !slideTimer.isRunning() && !toneFade.isRunning()) checkWhatsBehind();
+            });
+        }
+
+        /**
+         * Looks at what's under the bar (the screens and any full-window cover like the
+         * intro) and picks the glass: dark glass over dark things, clear glass over light ones.
+         */
+        void checkWhatsBehind() {
+            JRootPane root = getRootPane();
+            if (root == null || root.getWidth() <= 0) return;
+            int w = Math.max(1, root.getWidth() / 8), h = Math.max(1, BAR_HEIGHT / 8);
+            java.awt.image.BufferedImage img = new java.awt.image.BufferedImage(w, h, java.awt.image.BufferedImage.TYPE_INT_RGB);
+            Graphics2D g = img.createGraphics();
+            try {
+                g.scale(w / (double) root.getWidth(), h / (double) BAR_HEIGHT);
+                g.setClip(0, 0, root.getWidth(), BAR_HEIGHT);
+                root.getLayeredPane().paint(g);
+                Component glass = root.getGlassPane();
+                if (glass != null && glass.isVisible()) glass.paint(g);
+            } catch (RuntimeException ignored) {
+                return;
+            } finally {
+                g.dispose();
+            }
+            // brightness of each column, softened sideways so the tone changes gently
+            double[] lum = new double[w];
+            for (int x = 0; x < w; x++) {
+                double sum = 0;
+                for (int y = 0; y < h; y++) {
+                    int c = img.getRGB(x, y);
+                    sum += 0.2126 * ((c >> 16) & 255) + 0.7152 * ((c >> 8) & 255) + 0.0722 * (c & 255);
+                }
+                lum[x] = sum / (h * 255.0);
+            }
+            int reach = 18;  // 18 columns = about 150 px each way: the glass changes over a wide, soft stretch
+            float[] target = new float[w];
+            for (int x = 0; x < w; x++) {
+                double sum = 0, wsum = 0;
+                for (int k = Math.max(0, x - reach); k <= Math.min(w - 1, x + reach); k++) {
+                    double wt = 1.0 - Math.abs(k - x) / (double) (reach + 1);     // nearer columns count more
+                    sum += lum[k] * wt;
+                    wsum += wt;
+                }
+                double l = sum / wsum;
+                // light behind -> 0, dark behind -> 1, with a wide soft band in between (a narrow
+                // one made a hard seam where the picture behind crossed from dark to light)
+                double d = Math.max(0, Math.min(1, (0.64 - l) / 0.30));
+                target[x] = (float) (d * d * (3 - 2 * d));
+            }
+            boolean changed = tone.length != w;
+            if (changed) { tone = target.clone(); }
+            else for (int x = 0; x < w && !changed; x++) changed = Math.abs(target[x] - toneTarget[x]) > 0.02f;
+            toneTarget = target;
+            if (revealProgress <= 0f) { tone = target.clone(); repaint(); }
+            else if (changed) toneFade.start();
         }
 
         private java.awt.image.BufferedImage topBarIconCache;
@@ -961,24 +1078,56 @@ public class MainMenu extends JFrame implements ActionListener {
                 int w = getWidth(), h = getHeight();
                 float hv = hover * (1f - press * 0.35f);
                 if (hv > 0.01f) {
-                    Color base = close ? UiTheme.c(214, 64, 56) : UiTheme.c(20, 30, 50);   // a dark wash on the light glass
-                    int a = close ? Math.round(235 * hv) : Math.round(22 * hv);
+                    float darkness = toneAround(this);
+                    Color base = close ? UiTheme.raw(214, 64, 56) : blendTop(UiTheme.raw(0, 0, 0), UiTheme.raw(255, 255, 255), darkness);
+                    int a = close ? Math.round(235 * hv) : Math.round((30 + 20 * darkness) * hv);   // a wash: dark on clear glass, light on dark glass
                     g2.setColor(UiTheme.raw(base.getRed(), base.getGreen(), base.getBlue(), a));
                     g2.fillRoundRect(0, 0, w, h, 12, 12);
                 }
-                Color idle = close ? UiTheme.c(214, 72, 60) : UiTheme.c(70, 74, 90);
-                Color ink = close ? blendTop(idle, Color.WHITE, hover) : blendTop(idle, UiTheme.c(20, 22, 30), hover * 0.6f);
+                float darkness = toneAround(this);
+                Color idle = close ? blendTop(UiTheme.raw(200, 40, 32), UiTheme.raw(255, 96, 84), darkness)
+                                   : blendTop(UiTheme.raw(0, 0, 0), UiTheme.raw(255, 255, 255), darkness);
+                Color ink = close ? blendTop(idle, Color.WHITE, hover) : idle;
+                float cx = w / 2f, cy = h / 2f;
+                java.awt.geom.Path2D.Float mark = new java.awt.geom.Path2D.Float();
+                if (close) {
+                    mark.moveTo(cx - 6, cy - 6); mark.lineTo(cx + 6, cy + 6);
+                    mark.moveTo(cx + 6, cy - 6); mark.lineTo(cx - 6, cy + 6);
+                } else {
+                    mark.moveTo(cx - 7, cy + 1); mark.lineTo(cx + 7, cy + 1);
+                }
+                // a soft light halo under the mark so it reads over anything behind the clear glass
+                Color halo = blendTop(UiTheme.raw(255, 255, 255, 150), UiTheme.raw(0, 0, 0, 150), darkness, true);
+                g2.setColor(UiTheme.raw(halo.getRed(), halo.getGreen(), halo.getBlue(),
+                        Math.round(halo.getAlpha() * (1f - hover * (close ? 1f : 0f)))));
+                g2.setStroke(new BasicStroke(5f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                g2.draw(mark);
                 g2.setColor(ink);
                 g2.setStroke(new BasicStroke(2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-                float cx = w / 2f, cy = h / 2f;
-                if (close) {
-                    g2.draw(new java.awt.geom.Line2D.Float(cx - 6, cy - 6, cx + 6, cy + 6));
-                    g2.draw(new java.awt.geom.Line2D.Float(cx + 6, cy - 6, cx - 6, cy + 6));
-                } else {
-                    g2.draw(new java.awt.geom.Line2D.Float(cx - 7, cy + 1, cx + 7, cy + 1));
-                }
+                g2.draw(mark);
                 g2.dispose();
             }
+        }
+
+        /** The glass tone at x (in the bar's own pixels). */
+        float toneAt(float x) {
+            float[] t = tone;
+            if (t.length == 0) return 0f;
+            float i = Math.max(0f, Math.min(t.length - 1, x / TONE_STEP));
+            int i0 = (int) i, i1 = Math.min(t.length - 1, i0 + 1);
+            return t[i0] + (t[i1] - t[i0]) * (i - i0);
+        }
+
+        /** The glass tone behind a piece of the bar (its middle). */
+        float toneAround(Component c) {
+            Point p = SwingUtilities.convertPoint(c, c.getWidth() / 2, c.getHeight() / 2, this);
+            return toneAt(p.x);
+        }
+
+        private Color blendTop(Color a, Color b, float t, boolean withAlpha) {
+            Color c = blendTop(a, b, t);
+            t = Math.max(0f, Math.min(1f, t));
+            return UiTheme.raw(c.getRed(), c.getGreen(), c.getBlue(), Math.round(a.getAlpha() + (b.getAlpha() - a.getAlpha()) * t));
         }
 
         private Color blendTop(Color a, Color b, float t) {
@@ -996,7 +1145,7 @@ public class MainMenu extends JFrame implements ActionListener {
 
         void trackPointer(Point pointer) {
             Component hoveredComponent = SwingUtilities.getDeepestComponentAt(
-                    getLayeredPane(),
+                    getRootPane(),
                     pointer.x,
                     pointer.y);
             for (BarControl control : windowControls) {
@@ -1006,6 +1155,8 @@ public class MainMenu extends JFrame implements ActionListener {
             int y = pointer.y;
             if (y <= REVEAL_ZONE_HEIGHT) {
                 hideTimer.stop();
+                if (revealProgress <= 0f && slideTargetProgress < 1f) checkWhatsBehind();
+                if (!toneCheck.isRunning()) toneCheck.start();
                 animateTo(1f);
                 return;
             }
@@ -1017,13 +1168,14 @@ public class MainMenu extends JFrame implements ActionListener {
         }
 
         void updateBounds() {
-            JLayeredPane layeredPane = getLayeredPane();
-            if (layeredPane == null) return;
+            JRootPane root = getRootPane();
+            if (root == null) return;
             int full = BAR_HEIGHT + SHADOW;
             int y = Math.round(-full * (1f - revealProgress));
-            setBounds(0, y, layeredPane.getWidth(), full);
-            layeredPane.setLayer(this, JLayeredPane.POPUP_LAYER.intValue() + 20);
-            layeredPane.moveToFront(this);
+            setBounds(0, y, root.getWidth(), full);
+            boolean out = revealProgress > 0f;
+            if (isVisible() != out) setVisible(out);   // hidden: not drawn at all
+            raiseTopBar(root);
         }
 
         private void animateTo(float target) {
@@ -1049,16 +1201,19 @@ public class MainMenu extends JFrame implements ActionListener {
                     + (slideTargetProgress - slideStartProgress) * eased;
             Rectangle before = getBounds();
             updateBounds();
-            JLayeredPane lp = getLayeredPane();
-            if (lp != null) lp.paintImmediately(before.union(getBounds()));
+            JRootPane lp = getRootPane();
+            if (lp != null) lp.repaint(before.union(getBounds()));
             if (progress >= 1f) {
                 revealProgress = slideTargetProgress;
+                if (revealProgress <= 0f) toneCheck.stop();
                 slideTimer.stop();
                 updateBounds();
             }
         }
 
         void stopAnimations() {
+            toneCheck.stop();
+            toneFade.stop();
             hideTimer.stop();
             slideTimer.stop();
         }
@@ -1068,27 +1223,91 @@ public class MainMenu extends JFrame implements ActionListener {
             return y >= 0 && y < BAR_HEIGHT && x >= 0 && x < getWidth();   // the shadow lets clicks through
         }
 
+        /** Clear glass and dark glass, each drawn once per width; every frame just mixes them. */
+        private java.awt.image.BufferedImage clearGlass, darkGlass;
+        /** The tone along the bar (1 px tall) and the masked dark glass, reused each frame. */
+        private java.awt.image.BufferedImage maskBuf, mixBuf;
+
+        private java.awt.image.BufferedImage drawGlassOnce(int w, float tone) {
+            java.awt.image.BufferedImage img = new java.awt.image.BufferedImage(w, BAR_HEIGHT + SHADOW, java.awt.image.BufferedImage.TYPE_INT_ARGB_PRE);
+            Graphics2D gc = img.createGraphics();
+            paintGlass(gc, w, tone);
+            gc.dispose();
+            return img;
+        }
+
         @Override
         protected void paintComponent(Graphics graphics) {
-            Graphics2D g2 = (Graphics2D) graphics.create();
-            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
             int w = getWidth();
-            // soft shadow falling below the bar
-            g2.setPaint(new GradientPaint(0, BAR_HEIGHT, UiTheme.c(0, 0, 0, 70), 0, BAR_HEIGHT + SHADOW, UiTheme.c(0, 0, 0, 0)));
-            g2.fillRect(0, BAR_HEIGHT, w, SHADOW);
-            // white frosted glass: see-through white, a brighter sheen over the top half, a
-            // light edge on top and a faint line under it
-            g2.setPaint(new GradientPaint(0, 0, UiTheme.c(255, 255, 255, 170), 0, BAR_HEIGHT, UiTheme.c(236, 242, 250, 135)));
-            g2.fillRect(0, 0, w, BAR_HEIGHT);
-            g2.setPaint(new GradientPaint(0, 0, UiTheme.c(255, 255, 255, 90), 0, BAR_HEIGHT * 0.55f, UiTheme.c(255, 255, 255, 0)));
-            g2.fillRect(0, 0, w, Math.round(BAR_HEIGHT * 0.55f));
-            g2.setColor(UiTheme.c(255, 255, 255, 200));
-            g2.fillRect(0, 0, w, 1);
-            float[] stops = {0f, 0.5f, 1f};
-            Color[] cols = {UiTheme.c(40, 60, 90, 20), UiTheme.c(40, 60, 90, 55), UiTheme.c(40, 60, 90, 20)};
-            if (w > 2) {
-                g2.setPaint(new java.awt.LinearGradientPaint(0, 0, w, 0, stops, cols));
-                g2.fillRect(0, BAR_HEIGHT - 1, w, 1);
+            if (w <= 0) return;
+            if (clearGlass == null || clearGlass.getWidth() != w) {
+                clearGlass = drawGlassOnce(w, 0f);
+                darkGlass = drawGlassOnce(w, 1f);
+            }
+            Graphics2D g2 = (Graphics2D) graphics.create();
+            int h = clearGlass.getHeight();
+            // The dark glass is laid over the clear glass through a smooth mask of the tone, one
+            // value per column stretched with smoothing -- not in 8-px blocks with 32 steps, which
+            // showed as hard stripes where the picture behind changes from dark to light.
+            float[] t = tone;
+            int n = Math.max(1, t.length);
+            boolean anyDark = false, allDark = t.length > 0;
+            for (float v : t) {
+                if (v > 0.002f) anyDark = true;
+                if (v < 0.998f) allDark = false;
+            }
+            if (!allDark) g2.drawImage(clearGlass, 0, 0, null);
+            if (anyDark) {
+                if (maskBuf == null || maskBuf.getWidth() != n) {
+                    maskBuf = new java.awt.image.BufferedImage(n, 1, java.awt.image.BufferedImage.TYPE_INT_ARGB);
+                }
+                for (int i = 0; i < n; i++) {
+                    float v = i < t.length ? Math.max(0f, Math.min(1f, t[i])) : 0f;
+                    maskBuf.setRGB(i, 0, (Math.round(v * 255) << 24) | 0xFFFFFF);
+                }
+                if (mixBuf == null || mixBuf.getWidth() != w || mixBuf.getHeight() != h) {
+                    mixBuf = new java.awt.image.BufferedImage(w, h, java.awt.image.BufferedImage.TYPE_INT_ARGB_PRE);
+                }
+                Graphics2D m = mixBuf.createGraphics();
+                m.setComposite(AlphaComposite.Src);
+                m.drawImage(darkGlass, 0, 0, null);
+                m.setComposite(AlphaComposite.DstIn);
+                m.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+                // each tone value sits at the middle of its 8-px column
+                m.drawImage(maskBuf, -TONE_STEP / 2, 0, n * TONE_STEP, h, null);
+                m.dispose();
+                g2.drawImage(mixBuf, 0, 0, null);
+            }
+            g2.dispose();
+        }
+
+        private void paintGlass(Graphics2D g2, int w, float tone) {
+            // painted in narrow strips so the glass can be clear in one place and dark in another
+            int sheenH = Math.round(BAR_HEIGHT * 0.48f);
+            for (int x0 = 0; x0 < w; x0 += TONE_STEP) {
+                int sw = Math.min(TONE_STEP, w - x0);
+                float t = tone;
+                // a shadow under the pane, the way glass lifts off what's behind it
+                g2.setPaint(new GradientPaint(0, BAR_HEIGHT, UiTheme.raw(0, 0, 0, Math.round(50 + 40 * t)), 0, BAR_HEIGHT + SHADOW, UiTheme.raw(0, 0, 0, 0)));
+                g2.fillRect(x0, BAR_HEIGHT, sw, SHADOW);
+                // the body: clear glass has no colour of its own; dark glass is smoked
+                g2.setColor(blendTop(UiTheme.raw(255, 255, 255, 22), UiTheme.raw(0, 0, 0, 120), t, true));
+                g2.fillRect(x0, 0, sw, BAR_HEIGHT);
+                // the glossy reflection over the top
+                g2.setPaint(new GradientPaint(0, 0, UiTheme.raw(255, 255, 255, Math.round(85 - 40 * t)), 0, sheenH, UiTheme.raw(255, 255, 255, Math.round(10 - 6 * t))));
+                g2.fillRect(x0, 0, sw, sheenH);
+                // bright top edge
+                g2.setColor(UiTheme.raw(255, 255, 255, Math.round(215 - 85 * t)));
+                g2.fillRect(x0, 0, sw, 1);
+                g2.setColor(UiTheme.raw(255, 255, 255, Math.round(80 - 40 * t)));
+                g2.fillRect(x0, 1, sw, 1);
+                // bottom edge: a light line over a dark one, strongest in the middle of the bar
+                float mid = 1f - Math.abs((x0 + sw / 2f) / Math.max(1f, w) * 2f - 1f);
+                float fade = 0.35f + 0.65f * mid;
+                g2.setColor(UiTheme.raw(255, 255, 255, Math.round((150 - 90 * t) * fade)));
+                g2.fillRect(x0, BAR_HEIGHT - 2, sw, 1);
+                g2.setColor(UiTheme.raw(0, 0, 0, Math.round((80 + 60 * t) * (0.5f + 0.5f * mid))));
+                g2.fillRect(x0, BAR_HEIGHT - 1, sw, 1);
             }
             g2.dispose();
         }
@@ -1762,16 +1981,37 @@ public class MainMenu extends JFrame implements ActionListener {
 
     /** Friends list > Challenge: open Multiplayer and invite this friend to a private game. */
     void challengeFriend(String friendUid, String friendName) {
+        if (ScheduledGame.blocksOtherGames(this)) return;
         ensureOnlineScreen();
-        openSection("ONLINE");
-        SwingUtilities.invokeLater(() -> onlineScreen.challengeFriend(friendUid, friendName));
+        // a panel on top of everything: the mode on the left, the clock on the right
+        SwingUtilities.invokeLater(() -> onlineScreen.openChallengeSetup(friendUid, friendName));
     }
 
-    /** A friend's challenge was accepted: open Multiplayer and join their game. */
+    /**
+     * A friend's challenge was accepted: the loading curtains close over whatever's on screen
+     * and their game is joined behind them. If it can't be joined (the same account took it
+     * on another computer first, it was cancelled...), see {@link #gameUnavailable}.
+     */
     void acceptChallenge(String code) {
+        if (!UpdateGate.allows(this)) return;
         ensureOnlineScreen();
-        openSection("ONLINE");
-        SwingUtilities.invokeLater(() -> onlineScreen.joinChallenge(code));
+        beginGameLaunchOverlay(false, false, () -> onlineScreen.joinChallenge(code,
+                reason -> SwingUtilities.invokeLater(() -> gameUnavailable(reason))));
+    }
+
+    /**
+     * The curtains are closed for a game that turned out to be taken or gone: they open back
+     * onto the screen the player was on, with a "Game unavailable" popup already showing
+     * there (put up behind the curtains, so it doesn't animate in).
+     */
+    void gameUnavailable(String reason) {
+        finishGameLaunchOverlay(null, 0);
+        BigPopup.Options o = new BigPopup.Options();
+        o.instant = true;
+        o.silent = true;
+        BigPopup.show(this, BigPopup.Tone.PRIMARY, BigPopup.Icon.INFO, "Game unavailable",
+                reason == null || reason.isBlank() ? "That game isn't available any more." : reason,
+                null, new String[] {"OK"}, 0, 0, o);
     }
 
     private void ensureOnlineScreen() {
@@ -1857,6 +2097,13 @@ public class MainMenu extends JFrame implements ActionListener {
     // instant: skip both and show it fully at once. onCovered runs once the
     // screen is fully covered.
     private void beginGameLaunchOverlay(boolean fadeIn, boolean instant, Runnable onCovered) {
+        // already closed and still (e.g. joining a friend's game behind them): carry on behind
+        // them as they are, rather than opening and closing them again
+        if (gameLaunchCovered && gameLaunchOverlayTimer == null && gameLaunchOverlay != null
+                && gameLaunchOverlay.isVisible()) {
+            if (onCovered != null) onCovered.run();
+            return;
+        }
         if (gameLaunchOverlayTimer != null) {
             gameLaunchOverlayTimer.stop();
             gameLaunchOverlayTimer = null;
@@ -2807,6 +3054,8 @@ public class MainMenu extends JFrame implements ActionListener {
             curtains.setVisible(false);
             gameLaunchCovered = false;
             if (gameScreen != null) gameScreen.requestFocusInWindow();
+            // back on the menus after a game: a scheduled game starts now (curtains straight back)
+            else SwingUtilities.invokeLater(() -> ScheduledGame.afterCurtainsOpened(MainMenu.this));
         });
         gameLaunchOverlayTimer.setInitialDelay(0);
         gameLaunchOverlayTimer.setCoalesce(true);
@@ -4807,6 +5056,9 @@ public class MainMenu extends JFrame implements ActionListener {
                 // Same style of entrance as the Chess Variants screen
                 // (wordmark bounce, tiles slide in, panel/scrollbars fade).
                 onlineScreen.startEntrance();
+                // a ban or mute still on: a reminder each time Multiplayer is opened, once the
+                // screen has finished coming in
+                onlineScreen.whenEntranceDone(() -> SanctionPanel.remind(MainMenu.this));
                 break;
                 
             case "ANALYSIS":

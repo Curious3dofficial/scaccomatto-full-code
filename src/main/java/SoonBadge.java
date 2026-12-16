@@ -17,7 +17,7 @@ final class SoonBadge {
     static final Color GOLD = new Color(214, 160, 52);
     static final String TEXT = "SOON";
     /** The same tag on what's in the full version of Scaccomatto. */
-    static final String PAID = "PAID";
+    static final String PAID = "FULL";
 
     /** Width of a tag of this height. */
     static float width(Graphics2D g, float h) {

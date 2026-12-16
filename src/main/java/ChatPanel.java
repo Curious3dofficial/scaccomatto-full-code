@@ -58,6 +58,10 @@ final class ChatPanel extends JPanel {
     private long lastTypingSent;
     private long opponentTypingUntil;
     private final Timer typingTimer;
+    private final ChatGuard guard = new ChatGuard();
+    private ChatNotice notice;
+    private MutedBar mutedBar;
+    private long lastHiddenNote;
 
     ChatPanel(ChatLog log, boolean readOnly, Mode mode) {
         super(new BorderLayout());
@@ -135,6 +139,9 @@ final class ChatPanel extends JPanel {
         for (EmojiSet.Emoji em : EmojiSet.ALL) picker.add(new EmojiButton(em));
         picker.setVisible(false);
         picker.setAlignmentX(LEFT_ALIGNMENT);
+        notice = new ChatNotice();
+        mutedBar = new MutedBar();
+        south.add(notice);
         south.add(picker);
 
         inputRow.setOpaque(false);
@@ -149,6 +156,7 @@ final class ChatPanel extends JPanel {
         inputRow.setAlignmentX(LEFT_ALIGNMENT);
         inputRow.setMaximumSize(new Dimension(Integer.MAX_VALUE, AnalysisTheme.k(52)));
         south.add(inputRow);
+        south.add(mutedBar);
 
         counter.setFont(AnalysisTheme.medium(AnalysisTheme.k(13f)));
         counter.setForeground(AnalysisTheme.TEXT_FAINT);
@@ -203,6 +211,7 @@ final class ChatPanel extends JPanel {
         applyMode();
         refreshTitle();
         list.rebuild();
+        if (!readOnly) Sanctions.onChange(this::applyMode);     // a mute given (or ending) mid-game
     }
 
     // ── wiring ───────────────────────────────────────────────────────────────
@@ -253,6 +262,18 @@ final class ChatPanel extends JPanel {
     /** A message from the other player. Returns true if it's shown. */
     boolean receive(String text) {
         if (mode == Mode.OFF || muted) return false;
+        // too many at once: hidden (and after a third flood, that player is muted for this game)
+        if (guard.floodIncoming()) {
+            if (guard.floodedTooOften()) {
+                toggleMute();
+                event("Chat muted: too many messages at once");
+            } else if (System.currentTimeMillis() - lastHiddenNote > 10_000) {
+                lastHiddenNote = System.currentTimeMillis();
+                event("Some messages were hidden (too many at once)");
+            }
+            return false;
+        }
+        text = ChatGuard.clean(text);            // swear words starred out, links removed
         opponentTypingUntil = 0;
         if (mode == Mode.QUICK && !isQuickMessage(text)) text = "(message hidden: chat is set to emojis only)";
         ChatLog.Entry e = log.add(ChatLog.Kind.THEIRS, text);
@@ -279,7 +300,7 @@ final class ChatPanel extends JPanel {
     private void sendTyped() {
         String text = EmojiSet.fromShortcodes(input.getText().trim());
         if (text.isEmpty()) return;
-        send(text);
+        if (send(text) == null) { input.requestFocusInWindow(); return; }   // not sent: the text stays to fix
         input.setText("");
         picker.setVisible(false);
         input.requestFocusInWindow();
@@ -288,6 +309,13 @@ final class ChatPanel extends JPanel {
     private ChatLog.Entry send(String text) {
         if (mode == Mode.OFF || text == null || text.isBlank()) return null;
         if (text.length() > ChatLog.MAX_LENGTH) text = text.substring(0, ChatLog.MAX_LENGTH);
+        // the chat's rules: swear words, slurs, links, too fast, muted (see ChatGuard)
+        ChatGuard.Verdict verdict = guard.checkOutgoing(text);
+        if (!verdict.send) {
+            notice.show(verdict);
+            applyMode();
+            return null;
+        }
         ChatLog.Entry e = log.add(ChatLog.Kind.MINE, text);
         list.animateIn(e);
         if (sender != null) sender.accept(text);
@@ -333,10 +361,12 @@ final class ChatPanel extends JPanel {
 
     private void applyMode() {
         boolean quick = mode == Mode.QUICK;
-        inputRow.setVisible(!readOnly && mode == Mode.ON);
+        boolean banned = chatBanned();
+        inputRow.setVisible(!readOnly && mode == Mode.ON && !banned);
+        if (mutedBar != null) mutedBar.setVisible(!readOnly && mode != Mode.OFF && banned);
         counter.setVisible(false);
         // quick reactions only: the chips and the emoji picker (an emoji is sent as it's picked)
-        picker.setVisible(quick);
+        picker.setVisible(quick && !banned);
         revalidate();
         repaint();
     }
@@ -936,6 +966,221 @@ final class ChatPanel extends JPanel {
                 dim.height += in.top + in.bottom + getVgap() * 2;
                 return dim;
             }
+        }
+    }
+
+    // ── the chat's rules: warnings and the mute bar ─────────────────────────
+
+    /** Muted by a punishment right now (not the Mute button, which hides the other player). */
+    private boolean chatBanned() {
+        return !readOnly && Sanctions.chatMutedUntil() > 0;
+    }
+
+    /** Words wrapped to a width (at most {@code max} lines; the last one cut with "…"). */
+    private static List<String> wrap(String text, FontMetrics fm, int width, int max) {
+        List<String> lines = new ArrayList<>();
+        StringBuilder cur = new StringBuilder();
+        for (String w : text.split(" ")) {
+            String next = cur.length() == 0 ? w : cur + " " + w;
+            if (fm.stringWidth(next) <= width || cur.length() == 0) { cur.setLength(0); cur.append(next); }
+            else { lines.add(cur.toString()); cur.setLength(0); cur.append(w); }
+        }
+        if (cur.length() > 0) lines.add(cur.toString());
+        if (lines.size() > max) {
+            List<String> cut = new ArrayList<>(lines.subList(0, max));
+            String last = cut.get(max - 1);
+            while (last.length() > 1 && fm.stringWidth(last + "…") > width) last = last.substring(0, last.length() - 1);
+            cut.set(max - 1, last + "…");
+            return cut;
+        }
+        return lines;
+    }
+
+    /**
+     * A card above the text box when a message wasn't sent: what happened and what it cost
+     * ("Message not sent -- it has a swear word. This is a warning."). Amber for a warning
+     * or a nudge, red when it's a mute or worse. Goes after a few seconds, or on a click.
+     */
+    private final class ChatNotice extends JComponent {
+        private String head = "", body = "";
+        private boolean serious;
+        private final Timer hide = new Timer(9000, e -> close());
+        private float alpha;
+        private Timer fade;
+
+        ChatNotice() {
+            setOpaque(false);
+            setVisible(false);
+            setAlignmentX(LEFT_ALIGNMENT);
+            setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+            setToolTipText("Click to close");
+            hide.setRepeats(false);
+            addMouseListener(new MouseAdapter() {
+                @Override public void mouseClicked(MouseEvent e) { close(); }
+            });
+        }
+
+        void show(ChatGuard.Verdict v) {
+            head = v.title == null ? "" : v.title;
+            body = v.body == null ? "" : v.body;
+            serious = v.serious;
+            boolean bottom = atBottom();
+            setVisible(true);
+            alpha = 0f;
+            fadeTo(1f, null);
+            revalidate();
+            ChatPanel.this.revalidate();
+            if (bottom) SwingUtilities.invokeLater(ChatPanel.this::scrollToBottom);
+            hide.restart();
+            SoundManager.playExtraSound("illegal_soft.wav");
+        }
+
+        void close() {
+            hide.stop();
+            fadeTo(0f, () -> { setVisible(false); ChatPanel.this.revalidate(); ChatPanel.this.repaint(); });
+        }
+
+        private void fadeTo(float target, Runnable done) {
+            if (fade != null) fade.stop();
+            float from = alpha;
+            long start = System.nanoTime();
+            fade = new Timer(16, e -> {
+                float t = Math.min(1f, (System.nanoTime() - start) / 1e6f / 180f);
+                alpha = from + (target - from) * t;
+                repaint();
+                if (t >= 1f) { ((Timer) e.getSource()).stop(); if (done != null) done.run(); }
+            });
+            fade.start();
+        }
+
+        private Font headFont() { return AnalysisTheme.bold(AnalysisTheme.k(15f)); }
+        private Font bodyFont() { return AnalysisTheme.medium(AnalysisTheme.k(14f)); }
+
+        @Override public Dimension getPreferredSize() {
+            int w = Math.max(200, getParent() == null ? 300 : getParent().getWidth() - 32);
+            FontMetrics bm = getFontMetrics(bodyFont());
+            int textW = w - AnalysisTheme.k(70);
+            int lines = Math.max(1, wrap(body, bm, textW, 3).size());
+            int h = AnalysisTheme.k(14) * 2 + getFontMetrics(headFont()).getHeight() + lines * bm.getHeight() + AnalysisTheme.k(2);
+            return new Dimension(w, h + AnalysisTheme.k(8));
+        }
+
+        @Override public Dimension getMaximumSize() {
+            return new Dimension(Integer.MAX_VALUE, getPreferredSize().height);
+        }
+
+        @Override protected void paintComponent(Graphics g0) {
+            Graphics2D g = (Graphics2D) g0.create();
+            g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+            g.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER, Math.max(0f, Math.min(1f, alpha))));
+            Color accent = serious ? new Color(226, 86, 72) : new Color(232, 168, 64);
+            int w = getWidth(), h = getHeight() - AnalysisTheme.k(8);
+            float arc = AnalysisTheme.k(16);
+            g.setColor(new Color(accent.getRed(), accent.getGreen(), accent.getBlue(), 34));
+            g.fill(new RoundRectangle2D.Float(0, 0, w - 1, h - 1, arc, arc));
+            g.setColor(new Color(accent.getRed(), accent.getGreen(), accent.getBlue(), 130));
+            g.setStroke(new BasicStroke(1.4f));
+            g.draw(new RoundRectangle2D.Float(0.5f, 0.5f, w - 2, h - 2, arc, arc));
+            // the "!" badge
+            int d = AnalysisTheme.k(28), pad = AnalysisTheme.k(14);
+            int cx = pad, cy = pad;
+            g.setColor(accent);
+            g.fillOval(cx, cy, d, d);
+            g.setColor(new Color(24, 20, 26));
+            g.setFont(AnalysisTheme.display(AnalysisTheme.k(19f)));
+            FontMetrics em = g.getFontMetrics();
+            g.drawString("!", cx + (d - em.stringWidth("!")) / 2, cy + (d - em.getHeight()) / 2 + em.getAscent());
+            // title and the reason
+            int tx = cx + d + AnalysisTheme.k(12);
+            g.setFont(headFont());
+            FontMetrics hm = g.getFontMetrics();
+            g.setColor(AnalysisTheme.TEXT_DARK);
+            int y = pad + hm.getAscent() - AnalysisTheme.k(2);
+            g.drawString(head, tx, y);
+            // the little x
+            g.setColor(AnalysisTheme.TEXT_FAINT);
+            g.drawString("×", w - pad - hm.stringWidth("×"), y);
+            g.setFont(bodyFont());
+            FontMetrics bm = g.getFontMetrics();
+            g.setColor(AnalysisTheme.TEXT_BODY);
+            y += hm.getDescent() + bm.getAscent() + AnalysisTheme.k(2);
+            for (String line : wrap(body, bm, w - tx - pad, 3)) {
+                g.drawString(line, tx, y);
+                y += bm.getHeight();
+            }
+            g.dispose();
+        }
+    }
+
+    /**
+     * In place of the text box while the player is muted: a lock, how long is left
+     * (counting down), and "Why?" for the full panel with the reason and the appeal.
+     */
+    private final class MutedBar extends JComponent {
+        private final Timer tick = new Timer(15_000, e -> { repaint(); if (!chatBanned()) applyMode(); });
+        private Rectangle why = new Rectangle();
+
+        MutedBar() {
+            setOpaque(false);
+            setVisible(false);
+            setAlignmentX(LEFT_ALIGNMENT);
+            addMouseListener(new MouseAdapter() {
+                @Override public void mouseClicked(MouseEvent e) {
+                    if (why.contains(e.getPoint())) SanctionPanel.show(MutedBar.this, Sanctions.active(Offense.Kind.MUTE));
+                }
+            });
+            addMouseMotionListener(new MouseMotionAdapter() {
+                @Override public void mouseMoved(MouseEvent e) {
+                    setCursor(why.contains(e.getPoint()) ? Cursor.getPredefinedCursor(Cursor.HAND_CURSOR) : Cursor.getDefaultCursor());
+                }
+            });
+            addHierarchyListener(e -> { if (isShowing()) tick.start(); else tick.stop(); });
+        }
+
+        @Override public Dimension getPreferredSize() { return new Dimension(300, AnalysisTheme.k(58)); }
+        @Override public Dimension getMaximumSize() { return new Dimension(Integer.MAX_VALUE, AnalysisTheme.k(58)); }
+
+        @Override protected void paintComponent(Graphics g0) {
+            Graphics2D g = (Graphics2D) g0.create();
+            g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+            int w = getWidth(), h = getHeight() - AnalysisTheme.k(6), top = AnalysisTheme.k(6);
+            float arc = AnalysisTheme.k(14);
+            g.setColor(AnalysisTheme.SOFT);
+            g.fill(new RoundRectangle2D.Float(0, top, w - 1, h - 1, arc, arc));
+            g.setColor(new Color(226, 86, 72, 120));
+            g.setStroke(new BasicStroke(1.4f));
+            g.draw(new RoundRectangle2D.Float(0.5f, top + 0.5f, w - 2, h - 2, arc, arc));
+            // a small padlock
+            int lx = AnalysisTheme.k(18), cy = top + h / 2;
+            int bw = AnalysisTheme.k(16), bh = AnalysisTheme.k(12);
+            g.setColor(new Color(226, 86, 72));
+            g.setStroke(new BasicStroke(AnalysisTheme.k(2.2f), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+            g.drawArc(lx + AnalysisTheme.k(3), cy - bh / 2 - AnalysisTheme.k(9), bw - AnalysisTheme.k(6), AnalysisTheme.k(16), 0, 180);
+            g.fillRoundRect(lx, cy - bh / 2 + AnalysisTheme.k(1), bw, bh, AnalysisTheme.k(4), AnalysisTheme.k(4));
+            // "Chat muted · 23 h 10 min left"
+            long until = Sanctions.chatMutedUntil();
+            String left = until >= Sanctions.PERMANENT ? "for good" : Sanctions.timeLeft(until) + " left";
+            g.setFont(AnalysisTheme.bold(AnalysisTheme.k(15f)));
+            FontMetrics fm = g.getFontMetrics();
+            int tx = lx + bw + AnalysisTheme.k(14), ty = cy + (fm.getAscent() - fm.getDescent()) / 2;
+            g.setColor(AnalysisTheme.TEXT_DARK);
+            g.drawString("Chat muted", tx, ty);
+            int x2 = tx + fm.stringWidth("Chat muted  ");
+            g.setFont(AnalysisTheme.medium(AnalysisTheme.k(14f)));
+            FontMetrics sm = g.getFontMetrics();
+            g.setColor(AnalysisTheme.TEXT_MUTED);
+            g.drawString("· " + left, x2, ty);
+            // "Why?"
+            g.setFont(AnalysisTheme.bold(AnalysisTheme.k(14f)));
+            FontMetrics wm = g.getFontMetrics();
+            String q = "Why?";
+            int qx = w - AnalysisTheme.k(18) - wm.stringWidth(q);
+            g.setColor(AnalysisTheme.GOLD_TEXT);
+            g.drawString(q, qx, ty);
+            why = new Rectangle(qx - 8, top, wm.stringWidth(q) + 16, h);
+            g.dispose();
         }
     }
 }

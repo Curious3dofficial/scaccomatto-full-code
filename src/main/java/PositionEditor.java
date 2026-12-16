@@ -734,6 +734,7 @@ final class PositionEditor {
                     BorderFactory.createLineBorder(AnalysisTheme.CARD_BORDER, 1, true),
                     BorderFactory.createEmptyBorder(10, 12, 10, 12)));
             fenField.setToolTipText("Paste a FEN and press Enter");
+            FieldCheck.attach(fenField, null, FieldCheck::fenProblem);   // says what's wrong with it
             fenField.addActionListener(e -> {
                 try {
                     load(fenField.getText());

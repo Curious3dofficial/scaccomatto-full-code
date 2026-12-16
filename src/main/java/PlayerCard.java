@@ -59,152 +59,227 @@ final class PlayerCard {
         w.floating = true;
         open = w;
 
-        JPanel card = new JPanel(new BorderLayout(0, 14)) {
-            @Override protected void paintComponent(Graphics g0) {
-                Graphics2D g = (Graphics2D) g0.create();
-                g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-                g.setColor(CARD);
-                g.fill(new RoundRectangle2D.Float(0, 0, getWidth() - 1, getHeight() - 1, 22, 22));
-                g.setColor(EDGE);
-                g.setStroke(new BasicStroke(1.4f));
-                g.draw(new RoundRectangle2D.Float(0.7f, 0.7f, getWidth() - 2.4f, getHeight() - 2.4f, 22, 22));
-                g.dispose();
-            }
-        };
-        card.setOpaque(false);
-        card.setBorder(new EmptyBorder(18, 18, 18, 18));
-
-        // --- top: picture + who
-        JPanel top = new JPanel(new BorderLayout(16, 0));
-        top.setOpaque(false);
         final boolean[] hidden = {false};
-        JComponent pic = new JComponent() {
-            @Override protected void paintComponent(Graphics g0) {
-                Graphics2D g = (Graphics2D) g0.create();
-                g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-                int sz = Math.min(getWidth(), getHeight()) - 2;
-                AnalysisPlayers.paint(g, 1, 1, sz, true, info.picture == null || hidden[0] ? null : info.picture.get(),
-                        info.name == null ? "?" : info.name);
-                if (info.connected != null && info.connected.getAsBoolean()) {
-                    int d = sz / 4;
-                    g.setColor(CARD);
-                    g.fill(new Ellipse2D.Float(sz - d + 1 - 3, sz - d + 1 - 3, d + 6, d + 6));
-                    g.setColor(GREEN);
-                    g.fill(new Ellipse2D.Float(sz - d + 1, sz - d + 1, d, d));
-                }
-                g.dispose();
-            }
-        };
-        pic.setPreferredSize(new Dimension(96, 96));
-        top.add(pic, BorderLayout.WEST);
+        boolean anon = info.anonymous;
+        String shownName = anon ? "Anonymous" : info.name == null ? "Opponent" : info.name;
+        java.util.function.Supplier<BufferedImage> picture = () ->
+                anon || hidden[0] || info.picture == null ? null : info.picture.get();
+        BufferedImage first = picture.get();
+        AcctKit.Cover cover = new AcctKit.Cover("", anon ? AcctKit.mix(AcctKit.MUTED, Color.WHITE, 0.2f)
+                : AcctKit.bannerColor(first, shownName), AcctKit.s(84));
+        cover.addRight(AcctKit.Ico.X, "Close", w::dispose);
+        AcctKit.Pic pic = new AcctKit.Pic(null, anon ? "?" : shownName, AcctKit.s(78), AcctKit.s(5)).live(picture)
+                .liveDot(() -> info.connected != null && info.connected.getAsBoolean() ? AcctKit.ONLINE : null);
 
-        JPanel who = new JPanel();
-        who.setOpaque(false);
-        who.setLayout(new BoxLayout(who, BoxLayout.Y_AXIS));
-        JLabel name = new JLabel(info.name == null ? "Opponent" : info.name);
-        name.setFont(MainMenu.variantDisplayFont(24f));
-        name.setForeground(INK);
-        JLabel line = new JLabel(info.accountId == null
-                ? (info.playerId == null ? "Playing on your network" : "Guest · not signed in")
-                : "Rating " + (info.anonymous ? "???" : info.rating == null ? "–" : AccountApiClient.displayRating(info.rating)));
-        line.setFont(UiFonts.subtext(15f));
-        line.setForeground(MUTED);
-        JLabel record = new JLabel(" ");
-        record.setFont(UiFonts.subtext(15f));
-        who.add(Box.createVerticalGlue());
-        // their title tag (GM, IM...), earned by their rating, just left of the name
-        TitleTagLabel tag = new TitleTagLabel(22, 8);
-        if (info.accountId != null) tag.setRating(info.rating);
-        Box nameLine = Box.createHorizontalBox();
-        tag.setAlignmentY(0.5f);
-        name.setAlignmentY(0.5f);
+        JPanel body = new JPanel();
+        body.setOpaque(false);
+        body.setLayout(new BoxLayout(body, BoxLayout.Y_AXIS));
+        body.putClientProperty(PopupCentring.KEEP_ALIGNMENT, Boolean.TRUE);
+        body.setBorder(new EmptyBorder(AcctKit.s(10), AcctKit.s(22), AcctKit.s(22), AcctKit.s(22)));
+
+        // --- who: name (title tag, flag), how they're playing, rating
+        JPanel idRow = AcctKit.clear(new BorderLayout(AcctKit.s(12), 0));
+        // (the name starts just right of the picture, clear of it and its online dot)
+        idRow.setBorder(new EmptyBorder(0, pic.getPreferredSize().width + AcctKit.s(12), 0, 0));
+        Box who = Box.createVerticalBox();
+        JPanel nameLine = AcctKit.clear(new FlowLayout(FlowLayout.LEFT, 0, 0));
+        TitleTagLabel tag = new TitleTagLabel(AcctKit.s(18), AcctKit.s(6));
+        if (info.accountId != null && !anon) tag.setRating(info.rating);
         nameLine.add(tag);
+        JLabel name = new JLabel(shownName);
+        name.setFont(AcctKit.display(24));
+        name.setForeground(AcctKit.INK);
         nameLine.add(name);
+        JLabel line = new JLabel(anon ? "Focus mode is on"
+                : info.accountId == null ? (info.playerId == null ? "Playing on your network" : "Guest \u00B7 not signed in")
+                : "Signed in");
+        line.setFont(AcctKit.ui(14, 400));
+        line.setForeground(AcctKit.MUTED);
+        nameLine.setAlignmentX(Component.LEFT_ALIGNMENT);
+        line.setAlignmentX(Component.LEFT_ALIGNMENT);
         who.add(nameLine);
-        who.add(Box.createVerticalStrut(4));
+        who.add(Box.createVerticalStrut(AcctKit.s(2)));
         who.add(line);
-        who.add(Box.createVerticalStrut(4));
-        who.add(record);
-        who.add(Box.createVerticalGlue());
-        for (Component c : who.getComponents()) if (c instanceof JComponent) ((JComponent) c).setAlignmentX(0f);
-        top.add(who, BorderLayout.CENTER);
-        card.add(top, BorderLayout.CENTER);
+        JPanel whoWrap = AcctKit.clear(new GridBagLayout());
+        GridBagConstraints wc = new GridBagConstraints();
+        wc.anchor = GridBagConstraints.WEST;
+        wc.weightx = 1;
+        whoWrap.add(who, wc);
+        idRow.add(whoWrap, BorderLayout.CENTER);
+        AcctKit.EloBadge elo = new AcctKit.EloBadge(anon ? "???" : info.rating == null ? "\u2013"
+                : String.valueOf(AccountApiClient.displayRating(info.rating)), false);
+        JPanel eloWrap = AcctKit.clear(new GridBagLayout());
+        eloWrap.add(elo);
+        idRow.add(eloWrap, BorderLayout.EAST);
+        body.add(AcctKit.row(idRow, AcctKit.s(58)));
+        body.add(AcctKit.gapV(12));
+
+        Runnable refit = () -> {
+            w.pack();
+            try { w.setShape(new RoundRectangle2D.Float(0, 0, w.getWidth(), w.getHeight(), AcctKit.s(44), AcctKit.s(44))); }
+            catch (Exception ignored) { }
+        };
+
+        // --- their record (accounts that let it be seen), your record against them, dates
+        JPanel statsSlot = AcctKit.clear(new BorderLayout());
+        statsSlot.setAlignmentX(Component.LEFT_ALIGNMENT);
+        JLabel record = new JLabel(" ");
+        record.setFont(AcctKit.ui(13, 500));
+        record.setForeground(AcctKit.MUTED);
+        JLabel since = new JLabel(" ");
+        since.setFont(AcctKit.ui(13, 400));
+        since.setForeground(AcctKit.MUTED);
+        JLabel friendsSince = new JLabel(" ");
+        friendsSince.setFont(AcctKit.ui(13, 400));
+        friendsSince.setForeground(AcctKit.MUTED);
+        JPanel dates = AcctKit.clear(new BorderLayout());
+        dates.add(since, BorderLayout.WEST);
+        dates.add(friendsSince, BorderLayout.EAST);
+        if (anon) {
+            body.add(new AcctKit.Callout(AcctKit.Callout.Kind.INFO, AcctKit.Ico.INFO,
+                    "Names and ratings are hidden during your game. You can still block or report.", 300));
+            body.add(AcctKit.gapV(14));
+        } else {
+            body.add(statsSlot);
+            record.setVisible(false);
+            dates.setVisible(false);
+            body.add(AcctKit.row(record));
+            body.add(AcctKit.row(dates));
+            body.add(AcctKit.gapV(4));
+        }
 
         // after the game: your record against them
         Runnable showRecord = () -> {
-            if (!hidden[0] && info.gameOver != null && info.gameOver.getAsBoolean() && info.playerId != null) {
+            if (!hidden[0] && !anon && info.gameOver != null && info.gameOver.getAsBoolean() && info.playerId != null) {
                 int[] r = Moderation.record(info.playerId);
-                record.setText("<html><span style='color:" + hex(GREEN) + "'><b>" + r[0] + "</b></span> / "
-                        + "<b>" + r[1] + "</b> / <span style='color:" + hex(RED) + "'><b>" + r[2] + "</b></span>"
-                        + " &nbsp;vs you</html>");
-                record.setForeground(MUTED);
+                String t = "<html><span style='color:" + hex(AcctKit.GREEN_TEXT) + "'><b>" + r[0] + "</b> won</span> \u00B7 "
+                        + "<b>" + r[1] + "</b> drawn \u00B7 <span style='color:" + hex(AcctKit.RED_TEXT) + "'><b>" + r[2]
+                        + "</b> lost</span> &nbsp;against you</html>";
+                if (!t.equals(record.getText())) {
+                    record.setText(t);
+                    if (!record.isVisible()) {
+                        record.setVisible(true);
+                        record.setBorder(new EmptyBorder(0, AcctKit.s(2), AcctKit.s(6), 0));
+                        SwingUtilities.invokeLater(() -> { w.pack(); });
+                    }
+                }
             }
         };
         showRecord.run();
 
-        // joined date (accounts), fetched in the background
-        if (info.accountId != null) {
-            new SwingWorker<Long, Void>() {
-                @Override protected Long doInBackground() {
+        // their stats, join date and country (accounts), fetched in the background
+        if (info.accountId != null && !anon) {
+            new SwingWorker<Object[], Void>() {
+                @Override protected Object[] doInBackground() {
                     try {
-                        Object v = FirebaseLink.get("players/" + info.accountId + "/created");
-                        return v instanceof Number ? ((Number) v).longValue() : null;
+                        java.util.Map<String, Object> p = FirebaseLink.asMap(FirebaseLink.get("players/" + info.accountId));
+                        return new Object[] {p, CountryFlags.of(info.accountId), Friends.canSeeProfile(info.accountId)};
                     } catch (Exception e) { return null; }
                 }
                 @Override protected void done() {
-                    try {
-                        Long t = get();
-                        if (t == null) return;
-                        java.time.LocalDate d = java.time.Instant.ofEpochMilli(t).atZone(java.time.ZoneId.systemDefault()).toLocalDate();
-                        line.setText(line.getText() + "  ·  Joined "
-                                + d.getMonth().getDisplayName(java.time.format.TextStyle.SHORT, java.util.Locale.ENGLISH)
-                                + " " + d.getDayOfMonth() + ", " + d.getYear());
-                        w.pack();
-                    } catch (Exception ignored) { }
+                    Object[] r;
+                    try { r = get(); } catch (Exception e) { return; }
+                    if (r == null) return;
+                    @SuppressWarnings("unchecked") java.util.Map<String, Object> p = (java.util.Map<String, Object>) r[0];
+                    if (r[1] != null) {
+                        nameLine.add(Box.createHorizontalStrut(AcctKit.s(8)));
+                        nameLine.add(AcctKit.flag((String) r[1]));
+                        refit.run();
+                    }
+                    boolean visible = Boolean.TRUE.equals(r[2]);
+                    long created = FirebaseLink.num(p.get("created"), 0);
+                    if (visible && created > 0) {
+                        since.setText("Member since " + AcctKit.monthYear(created));
+                        dates.setVisible(true);
+                        dates.setBorder(new EmptyBorder(0, AcctKit.s(2), AcctKit.s(10), AcctKit.s(2)));
+                    }
+                    if (visible && p.containsKey("w")) {
+                        long wins = FirebaseLink.num(p.get("w"), 0), losses = FirebaseLink.num(p.get("l"), 0),
+                                draws = FirebaseLink.num(p.get("d"), 0);
+                        AcctKit.StatStrip strip = new AcctKit.StatStrip(
+                                new String[] {String.valueOf(wins + losses + draws), String.valueOf(wins),
+                                        String.valueOf(losses), String.valueOf(draws)},
+                                new String[] {"Games", "Wins", "Losses", "Draws"},
+                                new Color[] {AcctKit.INK, AcctKit.GREEN_TEXT, AcctKit.RED_TEXT, AcctKit.MUTED});
+                        strip.setPreferredSize(new Dimension(AcctKit.s(300), AcctKit.s(70)));
+                        statsSlot.add(strip, BorderLayout.CENTER);
+                        statsSlot.setBorder(new EmptyBorder(0, 0, AcctKit.s(10), 0));
+                    }
+                    if (!visible) {              // their profile is for friends only / private
+                        hidden[0] = true;
+                        record.setText(" ");
+                        pic.repaint();
+                    } else {
+                        BufferedImage pi = picture.get();
+                        if (pi != null) cover.setBase(AcctKit.bannerColor(pi, shownName));
+                    }
+                    statsSlot.setMaximumSize(new Dimension(Integer.MAX_VALUE, statsSlot.getPreferredSize().height));
+                    refit.run();
                 }
             }.execute();
         }
 
-        // --- buttons: •••, and for two signed-in players Add Friend and Challenge
-        boolean accounts = info.accountId != null && FirebaseLink.signedInToAccount();
-        JPanel buttons = new JPanel(accounts ? new BorderLayout(10, 0) : new GridLayout(1, 1, 10, 0));
-        buttons.setOpaque(false);
-        CardButton more = new CardButton("•••", false);
-        more.addActionListener(e -> showMenu(more, w, info));
-        if (accounts) {
-            more.setPreferredSize(new Dimension(72, 52));
-            buttons.add(more, BorderLayout.WEST);
-            JPanel two = new JPanel(new GridLayout(1, 2, 10, 0));
-            two.setOpaque(false);
-            CardButton friend = new CardButton("Add Friend", false);
-            CardButton challenge = new CardButton("Challenge", true);
+        // --- buttons: Challenge and Add Friend for two signed-in players, and ⋯ (or Block / Report)
+        boolean accounts = info.accountId != null && FirebaseLink.signedInToAccount() && !anon;
+        JPanel buttons = AcctKit.clear(new BorderLayout(AcctKit.s(10), 0));
+        buttons.setAlignmentX(Component.LEFT_ALIGNMENT);
+        if (anon) {
+            AcctKit.KButton block = new AcctKit.KButton("Block", AcctKit.Look.SECONDARY, AcctKit.Ico.BAN, false);
+            AcctKit.KButton report = new AcctKit.KButton("Report", AcctKit.Look.DANGER_SOFT, AcctKit.Ico.FLAG, false);
+            boolean online = info.playerId != null && !Moderation.isMe(info.playerId);
+            block.setEnabled(online && !Moderation.isBlocked(info.playerId));
+            report.setEnabled(online);
+            block.addActionListener(e -> {
+                if (confirm(w, "Block this player?",
+                        "You won't see their chat, and Join Game won't match you with them again. "
+                                + "You can unblock them in Settings > Privacy.", "Block")) {
+                    Moderation.setBlocked(info.playerId, info.name, true);
+                    block.setEnabled(false);
+                }
+            });
+            report.addActionListener(e -> {
+                Window game = w.getOwner();
+                w.dispose();
+                ReportDialog.open(game, info);
+            });
+            buttons.add(AcctKit.pair(block, report), BorderLayout.CENTER);
+        } else if (accounts) {
+            JPanel two = AcctKit.clear(new GridLayout(1, 2, AcctKit.s(10), 0));
+            AcctKit.KButton challenge = new AcctKit.KButton("Challenge", AcctKit.Look.PRIMARY, AcctKit.Ico.SWORDS, false);
+            AcctKit.KButton friend = new AcctKit.KButton("Add friend", AcctKit.Look.SECONDARY, AcctKit.Ico.USER_PLUS, false);
             friend.setEnabled(false);
             challenge.setEnabled(false);
             challenge.setToolTipText("Friends can challenge each other once the game is over");
-            two.add(friend);
             two.add(challenge);
+            two.add(friend);
             buttons.add(two, BorderLayout.CENTER);
-            // friendship and Profile visibility, looked up in the background
+            // friendship, and since when, looked up in the background
             new SwingWorker<boolean[], Void>() {
                 @Override protected boolean[] doInBackground() {
                     boolean f = Friends.isFriend(info.accountId);
-                    return new boolean[]{f, !f && Friends.requestSentTo(info.accountId),
-                            Friends.canSeeProfile(info.accountId)};
+                    return new boolean[]{f, !f && Friends.requestSentTo(info.accountId)};
                 }
                 @Override protected void done() {
                     boolean[] r;
                     try { r = get(); } catch (Exception ex) { return; }
-                    if (r[0]) friend.setText("Friends");
-                    else if (r[1]) friend.setText("Request sent");
-                    else friend.setEnabled(true);
+                    if (r[0]) {
+                        friend.setText("Friends");
+                        friend.icon = AcctKit.Ico.CHECK;
+                        long t = Friends.friendsSince(info.accountId);
+                        if (t > 0) {
+                            friendsSince.setText("<html><b style='color:" + hex(AcctKit.GREEN_TEXT) + "'>Friends</b> since "
+                                    + AcctKit.monthYear(t) + "</html>");
+                            dates.setVisible(true);
+                            dates.setBorder(new EmptyBorder(0, AcctKit.s(2), AcctKit.s(10), AcctKit.s(2)));
+                        }
+                    } else if (r[1]) {
+                        friend.setText("Request sent");
+                    } else {
+                        friend.setEnabled(true);
+                    }
                     boolean over = info.gameOver != null && info.gameOver.getAsBoolean();
                     challenge.setEnabled(r[0] && over && info.leaveGame != null);
-                    if (!r[2]) {                 // their profile is for friends only / private
-                        hidden[0] = true;
-                        record.setText(" ");
-                        line.setText(line.getText().replaceAll("  ·  Joined.*$", ""));
-                        pic.repaint();
-                    }
+                    refit.run();
                 }
             }.execute();
             friend.addActionListener(e -> {
@@ -233,15 +308,19 @@ final class PlayerCard {
                     }
                 });
             });
+            AcctKit.IconButton more = new AcctKit.IconButton(AcctKit.Ico.DOTS, "More");
+            more.setPreferredSize(new Dimension(AcctKit.s(46), AcctKit.s(46)));
+            more.addActionListener(e -> showMenu(more, w, info));
+            buttons.add(more, BorderLayout.EAST);
         } else {
-            buttons.add(more);
+            AcctKit.KButton more = new AcctKit.KButton("More", AcctKit.Look.SECONDARY, AcctKit.Ico.DOTS, false);
+            more.addActionListener(e -> showMenu(more, w, info));
+            buttons.add(more, BorderLayout.CENTER);
         }
-        card.add(buttons, BorderLayout.SOUTH);
+        body.add(AcctKit.row(buttons, AcctKit.s(46)));
 
-        w.setContentPane(card);
-        card.setPreferredSize(new Dimension(430, card.getPreferredSize().height));
-        w.pack();
-        try { w.setShape(new RoundRectangle2D.Float(0, 0, w.getWidth(), w.getHeight(), 22, 22)); } catch (Exception ignored) { }
+        w.setContentPane(new AcctKit.Shell(AcctKit.s(420), cover, body, pic, AcctKit.s(22), AcctKit.s(52)));
+        refit.run();
         Point p = anchor.getLocationOnScreen();
         Rectangle screen = owner == null ? new Rectangle(Toolkit.getDefaultToolkit().getScreenSize())
                 : owner.getGraphicsConfiguration().getBounds();
@@ -283,7 +362,8 @@ final class PlayerCard {
     private static void showMenu(Component under, Window cardWindow, Info info) {
         // the app's own menu (rounded card, icon tiles, hover glide) -- see AppMenu
         java.util.List<AppMenu.Item> menu = new java.util.ArrayList<>();
-        boolean online = info.playerId != null;
+        // our own card (the same account on both sides): nothing to block or report
+        boolean online = info.playerId != null && !Moderation.isMe(info.playerId);
         boolean muted = info.net != null && info.net.isChatMuted();
         boolean blocked = Moderation.isBlocked(info.playerId);
         if (!blocked) {
@@ -306,7 +386,8 @@ final class PlayerCard {
             ReportDialog.open(game, info);
         }));
         AppMenu.show(under, 0, under.getHeight() + 4, info.name, null, menu,
-                online ? null : "Block and Report work in internet games", null, null,
+                Moderation.isMe(info.playerId) ? "That's you"
+                        : online ? null : "Block and Report work in internet games", null, null,
                 info.accountId != null && info.rating != null ? ChessTitle.forRating(info.rating) : ChessTitle.NONE);
     }
 
@@ -368,15 +449,7 @@ final class PlayerCard {
 
     /** Settings > Privacy > Blocked players: everyone you've blocked, with Unblock. */
     static void showBlockedList(Window owner) {
-        JDialog d = new BigPopup.InDialog(owner, "Blocked players", Dialog.ModalityType.APPLICATION_MODAL);
-        d.setUndecorated(true);
-        JPanel c = roundPanel();
-        c.setLayout(new BorderLayout(0, 14));
-        c.setBorder(new EmptyBorder(24, 26, 22, 26));
-        JLabel t = new JLabel("Blocked players");
-        t.setFont(MainMenu.variantDisplayFont(24f));
-        t.setForeground(INK);
-        c.add(t, BorderLayout.NORTH);
+        BigPopup.InDialog d = PopKit.dialog(owner, "Blocked players");
         JPanel list = new JPanel();
         list.setOpaque(false);
         list.setLayout(new BoxLayout(list, BoxLayout.Y_AXIS));
@@ -386,52 +459,38 @@ final class PlayerCard {
             list.removeAll();
             java.util.Map<String, String> blocked = Moderation.blockedPlayers();
             if (blocked.isEmpty()) {
-                JLabel none = new JLabel("You haven't blocked anyone.");
-                none.setFont(UiFonts.subtext(16f));
-                none.setForeground(MUTED);
+                // nobody (left): the note fades in
+                PopKit.Row none = ((PopKit.Row) PopKit.wellRow("You haven't blocked anyone.", null, true)).appear(list.isShowing() ? 0 : 80);
+                none.getComponent(0).setForeground(PopKit.SUB);
+                none.putClientProperty(PopupCentring.KEEP_ALIGNMENT, Boolean.TRUE);
                 list.add(none);
             }
+            int i = 0;
             for (java.util.Map.Entry<String, String> e : blocked.entrySet()) {
-                JPanel row = new JPanel(new BorderLayout(12, 0));
-                row.setOpaque(false);
-                row.putClientProperty(PopupCentring.KEEP_ALIGNMENT, Boolean.TRUE);
-                row.setBorder(new EmptyBorder(4, 0, 4, 0));
-                JLabel n = new JLabel(e.getValue());
-                n.setFont(UiFonts.subtext(17f));
-                n.setForeground(INK);
-                row.add(n, BorderLayout.CENTER);
-                CardButton un = new CardButton("Unblock", false);
-                un.setPreferredSize(new Dimension(120, 42));
-                un.addActionListener(ev -> {
-                    SoundManager.playExtraSound("tap.wav");
+                PopKit.Row[] rowRef = new PopKit.Row[1];
+                ResultCard.Btn un = PopKit.dark("Unblock", () -> {
                     Moderation.setBlocked(e.getKey(), e.getValue(), false);
-                    fill[0].run();
+                    // the row slides out to the right and the list closes the gap
+                    rowRef[0].leave(() -> { if (Moderation.blockedPlayers().isEmpty()) fill[0].run(); });
                 });
-                row.add(un, BorderLayout.EAST);
-                row.setMaximumSize(new Dimension(Integer.MAX_VALUE, 54));
-                row.setAlignmentX(0f);
+                un.setPreferredSize(new Dimension(PopKit.u(116), PopKit.u(46)));
+                PopKit.Row row = ((PopKit.Row) PopKit.wellRow(e.getValue(), un, i == 0)).appear(80 + i * 55);
+                rowRef[0] = row;
+                row.putClientProperty(PopupCentring.KEEP_ALIGNMENT, Boolean.TRUE);
+                row.setMaximumSize(new Dimension(Integer.MAX_VALUE, PopKit.u(66)));
                 list.add(row);
+                i++;
             }
             list.revalidate();
             list.repaint();
         };
         fill[0].run();
-        JScrollPane scroll = new JScrollPane(list);
-        scroll.setBorder(null);
-        scroll.setOpaque(false);
-        scroll.getViewport().setOpaque(false);
-        scroll.setPreferredSize(new Dimension(420, 300));
-        c.add(scroll, BorderLayout.CENTER);
-        CardButton done = new CardButton("Done", true);
-        done.addActionListener(e -> d.dispose());
-        c.add(done, BorderLayout.SOUTH);
-        d.setContentPane(c);
-        d.pack();
-        try { d.setShape(new RoundRectangle2D.Float(0, 0, d.getWidth(), d.getHeight(), 22, 22)); } catch (Exception ignored) { }
-        d.setLocationRelativeTo(owner);
-        d.getRootPane().registerKeyboardAction(e -> d.dispose(),
-                KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0), JComponent.WHEN_IN_FOCUSED_WINDOW);
-        d.setVisible(true);
+        JPanel well = PopKit.well(PopKit.scroller(list, PopKit.u(330)));
+        well.putClientProperty(PopKit.OWN_INTRO, Boolean.TRUE);
+        PopKit.Frame frame = new PopKit.Frame(PopKit.u(460), PopKit.Glyph.BAN, null, "Blocked players",
+                "Everyone you've blocked.", well,
+                PopKit.row(PopKit.gold("Done", d::dispose)), d::dispose);
+        PopKit.show(d, frame, owner);
     }
 
     /** A message with one OK button. */
@@ -464,6 +523,20 @@ final class PlayerCard {
     static class CardButton extends JButton {
         private final boolean primary;
         private boolean hover;
+        /** A fill of its own (white text on it), e.g. red for "Cancelled"; null = the usual. */
+        private Color custom;
+
+        /** Changes the button to its own colour (white text), e.g. red "Cancelled". */
+        void setFill(Color fill) {
+            custom = fill;
+            repaint();
+        }
+
+        /** A button in its own colour, with white text. */
+        CardButton(String text, Color fill) {
+            this(text, true);
+            custom = fill;
+        }
 
         CardButton(String text, boolean primary) {
             super(text);
@@ -489,7 +562,8 @@ final class PlayerCard {
             g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
             g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
             boolean on = isEnabled();
-            Color fill = primary ? (on ? (hover ? GREEN.darker() : GREEN) : UiTheme.c(190, 205, 175))
+            Color fill = custom != null ? (hover && on ? custom.darker() : custom)
+                    : primary ? (on ? (hover ? GREEN.darker() : GREEN) : UiTheme.c(190, 205, 175))
                     : (hover && on ? BTN_HOVER : BTN);
             g.setColor(fill);
             g.fill(new RoundRectangle2D.Float(0, 0, getWidth(), getHeight(), 16, 16));
@@ -505,7 +579,7 @@ final class PlayerCard {
     // ── small drawn icons for the menu ──────────────────────────────────────
 
     enum Glyph {
-        MUTE, BLOCK, REPORT, ADD_FRIEND;
+        MUTE, BLOCK, REPORT, ADD_FRIEND, REMOVE_FRIEND;
 
         Icon icon(Color ink) {
             Glyph kind = this;
@@ -524,6 +598,12 @@ final class PlayerCard {
                             g.drawLine(6, 16, 5, 20);
                             g.drawLine(5, 20, 10, 16);
                             g.drawLine(3, 2, 19, 18);
+                            break;
+                        }
+                        case REMOVE_FRIEND: {   // a person with a minus
+                            g.draw(new Ellipse2D.Float(4, 3, 8, 8));
+                            g.draw(new java.awt.geom.Arc2D.Float(1, 13, 14, 14, 0, 180, java.awt.geom.Arc2D.OPEN));
+                            g.drawLine(14, 10, 21, 10);
                             break;
                         }
                         case ADD_FRIEND: {   // a person with a plus

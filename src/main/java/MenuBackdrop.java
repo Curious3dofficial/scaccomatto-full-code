@@ -78,15 +78,33 @@ final class MenuBackdrop {
 
     /** How far along the strip it has drifted, for a strip {@code stripW} wide on a screen {@code h} tall. */
     private static int driftOffset(int stripW, int h) {
-        double px = (System.nanoTime() - DRIFT_START) / 1e9 * DRIFT_PER_SEC * (h / 1080.0);
+        double px = (clock() - DRIFT_START) / 1e9 * DRIFT_PER_SEC * (h / 1080.0);
         return (int) Math.floor(px % stripW);
     }
+
+    // ── stopped while a panel's blur covers it ───────────────────────────
+    // (nobody sees it turn under the blur, and redrawing it would redraw the blur and the
+    // panel on top too; its clock stops as well, so it carries on from the same spot after)
+    private static int holds;
+    private static long heldAt, pausedNanos;
+
+    /** A panel's blur now covers the screen (true) / is gone again (false). */
+    static void hold(boolean on) {
+        if (on) {
+            if (holds++ == 0) heldAt = System.nanoTime();
+        } else if (holds > 0 && --holds == 0) {
+            pausedNanos += System.nanoTime() - heldAt;
+        }
+    }
+
+    private static long clock() { return (holds > 0 ? heldAt : System.nanoTime()) - pausedNanos; }
 
     /** About 60 times a second: repaint whichever menu is showing the picture (nothing during a game). */
     private static void startDrift() {
         if (drift != null) return;
         final int[] tick = {0};
         drift = new Timer(16, e -> {
+            if (holds > 0) return;                  // under a panel's blur: nothing to redraw
             tick[0]++;
             java.util.List<java.util.Map.Entry<JComponent, Boolean>> cs;
             synchronized (SHOWN) { cs = new java.util.ArrayList<>(SHOWN.entrySet()); }
@@ -323,15 +341,41 @@ final class MenuBackdrop {
         paint(c, g, blur);
     }
 
+    /** Draws it at a given blur (0 sharp .. 1 fully blurred), lined up with the window. */
+    static void paintAt(JComponent c, Graphics g, float amount) {
+        paint(c, g, amount);
+    }
+
     /** Draws it fully blurred (Play a Friend, Play a Bot, Online). */
     static void paintBlurred(JComponent c, Graphics g) {
         paint(c, g, 1f);
     }
 
+    // ── "everything but the picture" (for a popup's live blur) ──────────────
+    // While masking, the picture isn't drawn: where it would be, the drawing is cleared to
+    // see-through instead, so a snapshot then holds only the menu's own buttons and text.
+    private static volatile boolean masking;
+    private static int maskHits;
+
+    static void beginMask() { masking = true; maskHits = 0; }
+
+    /** How many times the picture would have been drawn (0: there's no picture behind). */
+    static int endMask() { masking = false; return maskHits; }
+
     private static void paint(JComponent c, Graphics g, float amount) {
         BufferedImage[] lv = levels;
         if (lv == null && !tried) refresh();
         float a = appeared ? 1f : appear;
+        if (masking) {
+            if (lv != null && a > 0.5f && c.getWidth() > 0) {
+                Graphics2D g2 = (Graphics2D) g.create();
+                g2.setComposite(AlphaComposite.Clear);
+                g2.fillRect(0, 0, c.getWidth(), c.getHeight());
+                g2.dispose();
+                maskHits++;
+            }
+            return;
+        }
         if (lv == null || a <= 0f || c.getWidth() <= 0) return;
         JRootPane r = root != null ? root : SwingUtilities.getRootPane(c);
         int x = 0, y = 0, w = c.getWidth(), h = c.getHeight();

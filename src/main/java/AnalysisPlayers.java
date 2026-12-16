@@ -180,6 +180,8 @@ final class AnalysisPlayers {
         if (avatar != null) {
             Shape old = g2.getClip();
             g2.clip(shape);
+            g2.setColor(Color.WHITE);    // see-through pictures sit on white (not the dark board edge)
+            g2.fill(shape);
             g2.drawImage(avatar, x, y, size, size, null);
             g2.setClip(old);
         } else {

@@ -2732,10 +2732,62 @@ public class Board extends BoardInput {
         JDialog dialog = new BigPopup.InDialog(owner, "Pawn Promotion", Dialog.ModalityType.APPLICATION_MODAL);
         dialog.setUndecorated(true);
         dialog.getRootPane().putClientProperty(PopupSound.SILENT, Boolean.TRUE);   // part of the move, not a popup
-        dialog.getRootPane().setBorder(BorderFactory.createLineBorder(Color.BLACK, 1, false));
+        // the dark card with the four pieces stacked, the queen over the square
+        ((BigPopup.InDialog) dialog).fullBleed = true;
+        // quick: the column unrolls from the square (no big pop), the pieces a beat apart
+        ((BigPopup.InDialog) dialog).instantOpen = true;
+        ((BigPopup.InDialog) dialog).noShadow = true;
+        int[] padRef = {0};
+        boolean[] downRef = {true};
+        JPanel holder = new JPanel(new GridLayout(4, 1, 0, 0)) {
+            final PopKit.Intro intro = new PopKit.Intro(this, 700);
 
-        JPanel holder = new JPanel(new GridLayout(4, 1, 0, 0));
-        holder.setBackground(new Color(229, 229, 229));
+            /** How much of the column is unrolled (from the square's end). */
+            private java.awt.Shape reveal() {
+                float p = PopKit.out(PopKit.clamp(intro.peek() / 170f));
+                int h = Math.round(getHeight() * p);
+                return downRef[0] ? new Rectangle(0, 0, getWidth(), h) : new Rectangle(0, getHeight() - h, getWidth(), h);
+            }
+
+            @Override protected void paintComponent(Graphics g0) {
+                intro.ms();
+                Graphics2D g2 = (Graphics2D) g0.create();
+                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                g2.clip(reveal());
+                float a = padRef[0] * 4f;
+                g2.setColor(new Color(35, 34, 40));
+                g2.fill(new java.awt.geom.RoundRectangle2D.Float(0, 0, getWidth(), getHeight(), a, a));
+                g2.setColor(new Color(255, 255, 255, 22));
+                g2.draw(new java.awt.geom.RoundRectangle2D.Float(0.5f, 0.5f, getWidth() - 1, getHeight() - 1, a, a));
+                g2.dispose();
+            }
+
+            @Override protected void paintChildren(Graphics g0) {
+                Graphics2D g2 = (Graphics2D) g0.create();
+                g2.clip(reveal());
+                Component[] kids = getComponents();
+                Object chosen = getClientProperty("chosen");
+                for (int i = 0; i < kids.length; i++) {
+                    Component c = kids[i];
+                    int order = downRef[0] ? i : kids.length - 1 - i;
+                    float p = PopKit.clamp((intro.peek() - order * 30f) / 150f);
+                    if (p <= 0f) continue;
+                    Graphics2D cg = (Graphics2D) g2.create();
+                    cg.clip(c.getBounds());
+                    float sc = 0.8f + 0.2f * PopKit.back(p, 2f);
+                    float mx = c.getX() + c.getWidth() / 2f, my = c.getY() + c.getHeight() / 2f;
+                    cg.translate(mx, my);
+                    cg.scale(sc, sc);
+                    cg.translate(-mx, -my);
+                    float alpha = PopKit.clamp(p * 1.6f) * (chosen != null && chosen != c ? 0.35f : 1f);
+                    if (alpha < 1f) cg.setComposite(AlphaComposite.SrcOver.derive(alpha));
+                    super.paintChildren(cg);              // (Swing's own child painting, clipped to this one)
+                    cg.dispose();
+                }
+                g2.dispose();
+            }
+        };
+        holder.setOpaque(false);
         int displayRow = boardFlipped ? (7 - promotionRow) : promotionRow;
         int displayCol = boardFlipped ? (7 - promotionCol) : promotionCol;
         // the board is drawn scaled to fit its space: the picker matches the real squares
@@ -2744,13 +2796,18 @@ public class Board extends BoardInput {
         int squareX = (int) Math.round(displayCol * SQUARE_SIZE * scale);
         int squareY = (int) Math.round(displayRow * SQUARE_SIZE * scale);
         Point screenPoint = getLocationOnScreen();
-        int panelHeight = tile * 4;
+        int pad = Math.max(4, Math.round(tile * 0.09f)), gap = Math.max(3, Math.round(tile * 0.06f));
+        padRef[0] = pad;
+        ((GridLayout) holder.getLayout()).setVgap(gap);
+        holder.setBorder(BorderFactory.createEmptyBorder(pad, pad, pad, pad));
+        int panelHeight = tile * 4 + 2 * pad + 3 * gap;
         Rectangle screenBounds = getGraphicsConfiguration().getBounds();
         Insets insets = Toolkit.getDefaultToolkit().getScreenInsets(getGraphicsConfiguration());
         int screenTop = screenBounds.y + insets.top;
         int screenBottom = screenBounds.y + screenBounds.height - insets.bottom;
         int squareScreenY = screenPoint.y + squareY;
         boolean openDown = (squareScreenY + panelHeight <= screenBottom);
+        downRef[0] = openDown;
 
         if (openDown) {
             holder.add(createPromotionOptionButton(new Queen(whitePiece), "Q", dialog, picked, tile));
@@ -2768,6 +2825,10 @@ public class Board extends BoardInput {
         dialog.setContentPane(holder);
         dialog.pack();
         dialog.setResizable(false);
+        try {
+            dialog.setShape(new java.awt.geom.RoundRectangle2D.Float(0, 0, dialog.getWidth(), dialog.getHeight(), pad * 4f, pad * 4f));
+        } catch (Exception ignored) {
+        }
 
         dialog.getRootPane().getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW)
                 .put(KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0), "promotionEscape");
@@ -2778,8 +2839,8 @@ public class Board extends BoardInput {
             }
         });
 
-        int dialogX = screenPoint.x + squareX;
-        int dialogY = openDown ? squareScreenY : (squareScreenY - (tile * 3));
+        int dialogX = screenPoint.x + squareX - pad;
+        int dialogY = openDown ? squareScreenY - pad : (squareScreenY + tile + pad - dialog.getHeight());
         if (dialogY < screenTop) dialogY = screenTop;
         if (dialogY + dialog.getHeight() > screenBottom) dialogY = Math.max(screenTop, screenBottom - dialog.getHeight());
         dialog.setLocation(dialogX, dialogY);
@@ -2820,28 +2881,24 @@ public class Board extends BoardInput {
             protected void paintComponent(Graphics g) {
                 Graphics2D g2 = (Graphics2D) g.create();
                 g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-                g2.setColor(new Color(231, 231, 231));
-                g2.fillRect(0, 0, getWidth(), getHeight());
-
-                // Framed tile style like a piece slot.
-                g2.setColor(Color.BLACK);
-                g2.drawRect(0, 0, getWidth() - 1, getHeight() - 1);
-                g2.setColor(Color.BLACK);
-                g2.drawRect(1, 1, getWidth() - 3, getHeight() - 3);
-                g2.setColor(new Color(20, 20, 20));
-                g2.drawRect(2, 2, getWidth() - 5, getHeight() - 5);
-                g2.setColor(new Color(206, 206, 206));
-                g2.fillRect(4, 4, getWidth() - 8, getHeight() - 8);
-
-                // Gray hover effect.
+                // a rounded dark tile; the one under the mouse lights up in the board's gold
+                float a = getWidth() * 0.36f;
+                java.awt.geom.RoundRectangle2D r = new java.awt.geom.RoundRectangle2D.Float(0, 0, getWidth(), getHeight(), a, a);
+                g2.setColor(hover ? new Color(60, 58, 70) : new Color(46, 45, 53));
+                g2.fill(r);
                 if (hover) {
-                    g2.setColor(new Color(120, 120, 120, 55));
-                    g2.fillRect(4, 4, getWidth() - 8, getHeight() - 8);
-                    g2.setColor(new Color(25, 25, 25, 180));
-                    g2.drawRect(4, 4, getWidth() - 9, getHeight() - 9);
+                    float sw = Math.max(2f, getWidth() * 0.04f);
+                    g2.setColor(new Color(226, 170, 22));
+                    g2.setStroke(new BasicStroke(sw));
+                    g2.draw(new java.awt.geom.RoundRectangle2D.Float(sw / 2, sw / 2, getWidth() - sw, getHeight() - sw, a, a));
                 }
 
+                if (getParent() instanceof JComponent && ((JComponent) getParent()).getClientProperty("chosen") == this) {
+                    g2.setColor(new Color(226, 170, 22));
+                    g2.fill(r);
+                }
                 Graphics2D gp = (Graphics2D) g2.create();
+                if (hover) gp.translate(0, -Math.max(2, getHeight() * 0.04));     // the piece lifts a touch
                 int target = Math.min(getWidth(), getHeight()) - 16;
                 double scale = Math.max(0.55, target / 70.0);
                 int px = (int) ((getWidth() - (70 * scale)) / 2.0);
@@ -2851,14 +2908,20 @@ public class Board extends BoardInput {
                 piece.draw(gp, 0, 0);
                 gp.dispose();
 
-                g2.setColor(Color.BLACK);
-                g2.drawLine(0, getHeight() - 1, getWidth(), getHeight() - 1);
                 g2.dispose();
             }
         };
+        btn.setOpaque(false);
         btn.addActionListener(e -> {
             picked[0] = symbol;
-            dialog.dispose();
+            // that tile flashes gold, the others fade, then the column goes
+            if (btn.getParent() instanceof JComponent) {
+                ((JComponent) btn.getParent()).putClientProperty("chosen", btn);
+                btn.getParent().repaint();
+            }
+            Timer t = new Timer(120, ev -> dialog.dispose());
+            t.setRepeats(false);
+            t.start();
         });
         return btn;
     }

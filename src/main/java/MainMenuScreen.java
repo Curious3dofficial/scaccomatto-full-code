@@ -745,22 +745,10 @@ public class MainMenuScreen extends JPanel {
             FontMetrics fm = g2.getFontMetrics(font);
             String text = getText();
             int textW = fm.stringWidth(text);
-            int chevronSpace = (int) (h * 0.55);
-            int contentW = textW + chevronSpace;
-            int textX = (w - contentW) / 2;
+            int textX = (w - textW) / 2;                // centred, no arrow
             int textY = (h + fm.getAscent() - fm.getDescent()) / 2;
-            g2.setColor(Color.WHITE);   // the chevron below too
+            g2.setColor(Color.WHITE);
             g2.drawString(text, textX, textY);
-
-            int chevX = textX + textW + (int) (h * 0.30);
-            int chevY = h / 2;
-            int size = Math.max(7, h / 8);
-            Path2D.Float chevron = new Path2D.Float();
-            chevron.moveTo(chevX, chevY - size);
-            chevron.lineTo(chevX + size, chevY);
-            chevron.lineTo(chevX, chevY + size);
-            g2.setStroke(new BasicStroke(Math.max(2.4f, h / 20f), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-            g2.draw(chevron);
             g2.dispose();
         }
     }

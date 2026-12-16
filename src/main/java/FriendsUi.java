@@ -81,30 +81,26 @@ final class FriendsUi {
         // stays clickable anyway, and stays in front of it
         d.setModalExclusionType(Dialog.ModalExclusionType.APPLICATION_EXCLUDE);
         d.setAlwaysOnTop(true);
-        JPanel p = PlayerCard.roundPanel();
-        p.setLayout(new BorderLayout(0, 14));
-        p.setBorder(new EmptyBorder(22, 26, 20, 26));
-        JLabel t = new JLabel(c.fromName + " challenges you");
-        t.setFont(MainMenu.variantDisplayFont(24f));
-        t.setForeground(UiTheme.c(28, 22, 14));
-        p.add(t, BorderLayout.NORTH);
-        JLabel what = new JLabel(c.variant + (c.timeLabel.isBlank() ? "" : " · " + c.timeLabel));
-        what.setFont(UiFonts.subtext(17f));
-        what.setForeground(UiTheme.c(130, 117, 98));
-        p.add(what, BorderLayout.CENTER);
-        JPanel row = new JPanel(new GridLayout(1, 2, 10, 0));
-        row.setOpaque(false);
-        PlayerCard.CardButton no = new PlayerCard.CardButton("Decline", false);
-        PlayerCard.CardButton yes = new PlayerCard.CardButton("Accept", true);
-        row.add(no);
-        row.add(yes);
-        p.add(row, BorderLayout.SOUTH);
+        // the card: picture, name, the variant and clock, then Decline / (Schedule) / Accept.
+        // Schedule only while in a game: the challenge is then played right after it.
+        boolean inGame = mm.gameOnScreen();
+        Object[] parts = new Object[4];
+        JPanel p = ChallengeUi.incoming(c.fromName, c.variant, c.timeLabel, inGame, !ScheduledGame.active(), parts);
+        PlayerCard.CardButton no = (PlayerCard.CardButton) parts[0];
+        PlayerCard.CardButton later = (PlayerCard.CardButton) parts[1];
+        PlayerCard.CardButton yes = (PlayerCard.CardButton) parts[2];
+        JPanel row = (JPanel) parts[3];
         no.addActionListener(e -> {
             SoundManager.playExtraSound("tap.wav");
             d.dispose();
             answerLater(c);
         });
-        yes.addActionListener(e -> {
+        if (later != null) later.addActionListener(e -> {
+            SoundManager.playExtraSound("tap.wav");
+            d.dispose();
+            ScheduledGame.scheduleAsGuest(mm, c);
+        });
+        if (yes != null) yes.addActionListener(e -> {
             SoundManager.playExtraSound("tap.wav");
             d.dispose();
             answerLater(c);
@@ -112,9 +108,8 @@ final class FriendsUi {
             mm.acceptChallenge(c.code);
         });
         d.setContentPane(p);
-        p.setPreferredSize(new Dimension(Math.max(380, p.getPreferredSize().width), p.getPreferredSize().height));
         d.pack();
-        try { d.setShape(new RoundRectangle2D.Float(0, 0, d.getWidth(), d.getHeight(), 22, 22)); } catch (Exception ignored) { }
+        try { d.setShape(new RoundRectangle2D.Float(0, 0, d.getWidth(), d.getHeight(), 26, 26)); } catch (Exception ignored) { }
         // top right of the window, like the achievement card
         Rectangle b = mm.getBounds();
         d.setLocation(b.x + b.width - d.getWidth() - 32, b.y + 32);
@@ -123,7 +118,54 @@ final class FriendsUi {
         Timer expire = new Timer((int) left, e -> d.dispose());
         expire.setRepeats(false);
         expire.start();
+        // the challenger took it back: the two buttons become one wide red "Cancelled"
+        // (click it, or it goes by itself a few seconds later)
+        String me = FirebaseLink.accountId();
+        boolean[] checking = {false};
+        Timer watch = new Timer(2000, null);
+        watch.addActionListener(e -> {
+            if (!d.isDisplayable()) { watch.stop(); return; }
+            if (checking[0] || me == null) return;
+            checking[0] = true;
+            Thread check = new Thread(() -> {
+                boolean gone;
+                try {
+                    Object v = FirebaseLink.get("challenges/" + me + "/" + c.fromUid);
+                    gone = !(v instanceof java.util.Map) || !c.code.equals(FirebaseLink.str(FirebaseLink.asMap(v).get("code")));
+                } catch (Exception ex) {
+                    gone = false;                               // can't tell right now: keep it
+                }
+                boolean cancelled = gone;
+                SwingUtilities.invokeLater(() -> {
+                    checking[0] = false;
+                    if (!cancelled || !d.isDisplayable()) return;
+                    watch.stop();
+                    expire.stop();
+                    row.removeAll();
+                    row.setLayout(new GridLayout(1, 1));
+                    PlayerCard.CardButton gone2 = new PlayerCard.CardButton("Cancelled", UiTheme.c(206, 72, 62));
+                    gone2.setToolTipText(c.fromName + " cancelled the challenge");
+                    gone2.addActionListener(ev -> d.dispose());
+                    row.add(gone2);
+                    row.revalidate();
+                    row.repaint();
+                    Timer close = new Timer(5000, ev -> d.dispose());
+                    close.setRepeats(false);
+                    close.start();
+                });
+            }, "challenge-check");
+            check.setDaemon(true);
+            check.start();
+        });
+        watch.start();
         d.setVisible(true);      // (the popup sound plays by itself, see PopupSound)
+    }
+
+    /** How far down the top-right corner the challenge card reaches (the achievement card goes under it), or 0. */
+    static int occupiedTop() {
+        javax.swing.JDialog d = open;
+        if (d == null || !d.isShowing()) return 0;
+        return d.getHeight() + 16;
     }
 
     /** Closes any popup that's blocking the app's windows, apart from {@code keep}. */

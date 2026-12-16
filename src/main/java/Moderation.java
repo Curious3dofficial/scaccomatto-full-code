@@ -38,6 +38,12 @@ final class Moderation {
 
     // ── blocking ────────────────────────────────────────────────────────────
 
+    /** True if this player id is our own account (the same account open on another computer). */
+    static boolean isMe(String playerId) {
+        String me = FirebaseLink.accountId();
+        return me != null && me.equals(playerId);
+    }
+
     static boolean isBlocked(String playerId) {
         return validId(playerId) && blocked().get(playerId, null) != null;
     }
@@ -165,6 +171,10 @@ final class Moderation {
                        String gameCode, String variant, List<String> uciMoves, List<ChatLog.Entry> chat,
                        boolean alsoBlock) throws java.io.IOException {
         if (!validId(playerId)) throw new java.io.IOException("This player can't be reported.");
+        long paused = Sanctions.reportsBlockedUntil();
+        if (paused > 0) throw new CooldownException("You can't send reports right now. You can again in "
+                + Sanctions.timeLeft(paused) + ".");
+        if (isMe(playerId)) throw new CooldownException("You can't report yourself.");
         int wait = reportWaitMinutes(playerId);
         if (wait > 0) throw new CooldownException(cooldownMessage(playerName, wait));
         Map<String, Object> r = new LinkedHashMap<>();

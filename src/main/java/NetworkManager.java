@@ -34,7 +34,17 @@ public class NetworkManager {
         default void onPlayerInfo() { }
         /** The other player is typing a chat message (sent every few seconds while they type). */
         default void onOpponentTyping() { }
+        /** The other player has a different version of the game (theirs given). */
+        default void onVersionMismatch(String theirVersion) { }
+        /** The other player was just punished (a WARNING / MUTE / BAN, for this long; -1 = for good). */
+        default void onOpponentSanction(String kind, long durationMs) { }
     }
+
+    // The other side's version of the game (VERSION line), or null if not heard yet.
+    private volatile String opponentVersion;
+
+    /** The other player's version of the game, or null if it hasn't arrived (yet). */
+    public String opponentVersion() { return opponentVersion; }
 
     /** This connection's chat so far -- kept here so it carries on through rematches. */
     public final ChatLog chatLog = new ChatLog();
@@ -109,8 +119,8 @@ public class NetworkManager {
         try { if (FirebaseLink.signedInToAccount()) uid = FirebaseLink.uid(); } catch (Exception ignored) {}
         myUidOnline = uid;
         sendLine("ACCOUNT " + (uid == null ? "-" : uid));
-        // the id we play under either way (a guest's too), so we can be blocked or reported
-        try { sendLine("PLAYERID " + FirebaseLink.uid()); } catch (Exception ignored) {}
+        // the id we play under, so we can be blocked or reported (only with an account)
+        if (uid != null) sendLine("PLAYERID " + uid);
     }
 
     // Handshake so a "connection" only counts when there's a real
@@ -611,6 +621,23 @@ public class NetworkManager {
             }
         } else if (line.equals("TYPING")) {
             if (listener != null) listener.onOpponentTyping();
+        } else if (line.startsWith("SANCTION ")) {
+            // FORMAT: SANCTION <WARNING|MUTE|BAN> <duration ms, -1 = permanent>
+            // (only ever about the sender: the receiver words it with the name it already knows)
+            String[] p = line.split(" ");
+            try {
+                if (p.length == 3 && p[1].matches("WARNING|MUTE|BAN") && listener != null) {
+                    listener.onOpponentSanction(p[1], Long.parseLong(p[2]));
+                }
+            } catch (NumberFormatException ignored) {
+            }
+        } else if (line.startsWith("VERSION ")) {
+            // FORMAT: VERSION <x.y.z>  (older copies never send it, and ignore ours)
+            String v = line.substring(8).trim();
+            if (v.matches("[0-9]+(\\.[0-9]+){0,3}")) {
+                opponentVersion = v;
+                if (!v.equals(AppVersion.CURRENT) && listener != null) listener.onVersionMismatch(v);
+            }
         } else if (line.startsWith("PLAYERID ")) {
             String id = line.substring(9).trim();
             opponentPlayerId = Moderation.validId(id) ? id : null;
@@ -652,6 +679,11 @@ public class NetworkManager {
         if (r != null && chess960Position >= 0) r.run();
     }
 
+    /** Tells the other player we were just punished (it shows in their chat). */
+    public void sendSanctionNotice(String kind, long durationMs) {
+        sendLine("SANCTION " + kind + " " + durationMs);
+    }
+
     public void sendChess960Position(int position) {
         sendLine("CHESS960 " + position);
     }
@@ -668,6 +700,8 @@ public class NetworkManager {
         // which account we are goes along again too: if the first ACCOUNT line was missed
         // (or sent before signing in finished), the other side still gets our picture and flag
         if (relayMode) announceAccount();
+        // both sides must have the same version (-Dscaccomatto.fakeVersion=1.2.0 pretends otherwise, for testing)
+        sendLine("VERSION " + System.getProperty("scaccomatto.fakeVersion", AppVersion.CURRENT));
         sendLine("PLAYER " + (rating == null ? "-" : String.valueOf(rating)) + " " + encode(name == null ? "" : name));
     }
 

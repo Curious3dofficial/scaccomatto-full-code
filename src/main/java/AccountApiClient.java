@@ -168,11 +168,76 @@ public final class AccountApiClient {
         resendConfirmation();
     }
 
-    /** Sends the confirmation link (again). */
+    /**
+     * Set once the code service can't send (its daily email limit is used up, or it isn't
+     * answering): from then on, until the game restarts, sign-ups get Firebase's link instead.
+     */
+    private static volatile boolean codesUnavailable;
+
+    /** The code service's "no more emails today" answers (its own limit, or Gmail's). */
+    private static boolean outOfEmails(String message) {
+        String m = message == null ? "" : message.toLowerCase(java.util.Locale.ROOT);
+        return m.contains("emails today") || m.contains("too many times") || m.contains("quota");
+    }
+
+    /** True when the email brings a 6-digit code to type in (rather than a link to click). */
+    static boolean usesEmailCodes() {
+        return FirebaseLink.emailCodesOn() && !codesUnavailable;
+    }
+
+    /** Sends the confirmation email (again): a 6-digit code, or Firebase's link. */
     public void resendConfirmation() throws IOException, InterruptedException, ApiException {
         Unconfirmed u = unconfirmed;
         if (u == null) throw new ApiException(400, "Start again from Create account.");
+        // One email, never two: the 6-digit code first; Firebase's link only once the code
+        // service says today's emails are used up (about 100 a day), or it can't be reached at all.
+        if (usesEmailCodes()) {
+            try {
+                codeCall(Map.of("action", "send", "idToken", u.idToken));
+                return;
+            } catch (ApiException e) {
+                if (e.getStatusCode() == 400 && !outOfEmails(e.getMessage())) throw e;   // e.g. "wait a moment"
+                codesUnavailable = true;              // out of emails today, or the service errored
+            } catch (java.net.http.HttpTimeoutException slow) {
+                // it may well have sent the code and just answered late: stay on the code
+                // screen (Resend is there if it never comes) -- no second email
+                return;
+            } catch (IOException e) {
+                codesUnavailable = true;              // couldn't reach it at all: nothing was sent
+            }
+        }
         authCall("accounts:sendOobCode", Map.of("requestType", "VERIFY_EMAIL", "idToken", u.idToken));
+    }
+
+    /**
+     * The 6-digit code from the email: if it's right the address is confirmed, and this
+     * finishes the account the same way {@link #checkConfirmed} does (a session, or
+     * {@link #NEEDS_PROFILE} when a username still has to be picked).
+     */
+    public Session confirmWithCode(String code) throws IOException, InterruptedException, ApiException {
+        Unconfirmed u = unconfirmed;
+        if (u == null) throw new ApiException(400, "Start again from Create account.");
+        String digits = code == null ? "" : code.replaceAll("\\D", "");
+        if (digits.length() != 6) throw new ApiException(400, "Enter the 6 digits from the email.");
+        codeCall(Map.of("action", "verify", "idToken", u.idToken, "code", digits));
+        Session s = checkConfirmed();
+        if (s == null) throw new ApiException(503, "Almost there: try again in a moment.");
+        return s;
+    }
+
+    /** Talks to the email-code service; its "error" sentences are shown to the player as they are. */
+    private static void codeCall(Map<String, ?> body) throws IOException, ApiException {
+        Map<String, Object> r;
+        try {
+            r = FirebaseLink.emailCode(body);
+        } catch (FirebaseLink.FirebaseException e) {
+            throw new ApiException(e.status, "The email service isn't answering. Try again in a minute.");
+        }
+        if (!Boolean.TRUE.equals(r.get("ok"))) {
+            Object err = r.get("error");
+            throw new ApiException(400, err instanceof String && !((String) err).isBlank()
+                    ? (String) err : "Something went wrong. Try again.");
+        }
     }
 
     /**
@@ -268,7 +333,9 @@ public final class AccountApiClient {
             u.email = email;
             unconfirmed = u;
             try { resendConfirmation(); } catch (Exception ignored) { }
-            throw new ApiException(NEEDS_EMAIL_CONFIRMATION, "Confirm your email first: we've sent the link again.");
+            throw new ApiException(NEEDS_EMAIL_CONFIRMATION, usesEmailCodes()
+                    ? "Confirm your email first: we've sent you a new code."
+                    : "Confirm your email first: we've sent the link again.");
         }
         signInLocally(r);
         Object player = dbGet("players/" + FirebaseLink.str(r.get("localId")));
@@ -484,7 +551,9 @@ public final class AccountApiClient {
     public Profile updateProfileName(String token, String profileName)
             throws IOException, InterruptedException, ApiException {
         String uid = FirebaseLink.uid();
-        dbPut("players/" + uid + "/name", cleanName(profileName));
+        String name = cleanName(profileName);
+        dbPut("players/" + uid + "/name", name);
+        flagIfFamous(uid, null, name);
         return readProfile(uid, lookupEmail());
     }
 
@@ -539,15 +608,23 @@ public final class AccountApiClient {
 
     // ── settings that follow you ────────────────────────────────────────────
 
-    public Map<String, String> getSettings(String token) throws IOException, InterruptedException, ApiException {
-        Map<String, String> out = new LinkedHashMap<>();
-        for (Map.Entry<String, Object> e : FirebaseLink.asMap(dbGet("saves/" + FirebaseLink.uid() + "/settings")).entrySet()) {
-            out.put(e.getKey(), FirebaseLink.str(e.getValue()));
-        }
-        return out;
+    /**
+     * Settings stay on each computer (two computers on one account can set things up their
+     * own way), so there's nothing to load from the account. Only achievements and the
+     * block list travel with the account.
+     */
+    public Map<String, String> getSettings(String token) {
+        return new LinkedHashMap<>();
     }
 
-    public Map<String, String> updateSettings(String token, Map<String, ?> settings)
+    /** Settings stay on this computer: nothing is sent. */
+    public Map<String, String> updateSettings(String token, Map<String, ?> settings) {
+        return new LinkedHashMap<>();
+    }
+
+    /** (Old: settings followed the account. Kept for reference, not used.) */
+    @SuppressWarnings("unused")
+    private Map<String, String> updateSettingsInAccount(String token, Map<String, ?> settings)
             throws IOException, InterruptedException, ApiException {
         Map<String, Object> values = new LinkedHashMap<>();
         for (Map.Entry<String, ?> e : settings.entrySet()) {
@@ -559,7 +636,7 @@ public final class AccountApiClient {
         } catch (FirebaseLink.FirebaseException e) {
             throw api(e);
         }
-        return getSettings(token);
+        return new LinkedHashMap<>();
     }
 
     // ── rated games ─────────────────────────────────────────────────────────
@@ -594,8 +671,16 @@ public final class AccountApiClient {
     public RatingUpdate recordOnlineResult(String result, NetworkManager net, Double opponentRatingAtStart)
             throws IOException, InterruptedException, ApiException {
         if (net == null || !net.isRated()) throw new ApiException(400, "This game isn't rated.");
-        String code = net.onlineCode();
-        String opp = net.opponentUid();
+        return recordOnlineResult(result, net.onlineCode(), net.opponentUid(), opponentRatingAtStart);
+    }
+
+    /**
+     * The same, for a game that's no longer open (see RatedGuard): its code and the
+     * opponent's account are all that's needed.
+     */
+    public RatingUpdate recordOnlineResult(String result, String code, String opp, Double opponentRatingAtStart)
+            throws IOException, InterruptedException, ApiException {
+        if (code == null || opp == null || !code.startsWith("*")) throw new ApiException(400, "This game isn't rated.");
         String me = FirebaseLink.uid();
         String room = "rooms/" + code;
         // 1) our result (once; the rules refuse one that contradicts the opponent's)
@@ -679,16 +764,18 @@ public final class AccountApiClient {
 
     // ── deleting the account ────────────────────────────────────────────────
 
+    /** How deleting gets confirmed by email: a code to type in, a link to click, or (no email service in this build) not at all. */
+    public enum DeleteEmail { CODE, LINK, NONE }
+
     /**
-     * Deletes the signed-in account for good. {@code confirm} is the password -- or, for an
-     * account made through Google, the username.
+     * Deleting, step 1: checks the password -- or, for an account made through Google, the
+     * username. Returns the account's email (for "we sent a code to ...").
      */
-    public void deleteAccount(String token, char[] confirm)
-            throws IOException, InterruptedException, ApiException {
-        String uid = FirebaseLink.uid();
+    public String checkDeleteConfirm(char[] confirm) throws IOException, InterruptedException, ApiException {
         Map<String, Object> me = lookup();
         String email = FirebaseLink.str(me.get("email"));
         boolean hasPassword = me.get("passwordHash") != null || providers(me).contains("password");
+        String uid = FirebaseLink.uid();
         Map<String, Object> p = FirebaseLink.asMap(dbGet("players/" + uid));
         String username = FirebaseLink.str(p.get("username"));
         String typed = new String(confirm).trim();
@@ -706,6 +793,78 @@ public final class AccountApiClient {
         } else if (username == null || !username.equalsIgnoreCase(typed)) {
             throw new ApiException(401, "Type your username (" + username + ") to confirm.");
         }
+        return email;
+    }
+
+    /**
+     * Deleting, step 2: emails a 6-digit code to confirm it. Once the code service says
+     * today's emails are used up, Firebase sends a link instead (clicking it confirms).
+     */
+    public DeleteEmail sendDeleteConfirmation() throws IOException, InterruptedException, ApiException {
+        if (!FirebaseLink.emailCodesOn()) return DeleteEmail.NONE;
+        if (!codesUnavailable) {
+            try {
+                codeCall(Map.of("action", "deleteSend", "idToken", FirebaseLink.token()));
+                return DeleteEmail.CODE;
+            } catch (ApiException e) {
+                if (e.getStatusCode() == 400 && !outOfEmails(e.getMessage())) throw e;   // e.g. "wait a moment"
+                codesUnavailable = true;
+            } catch (java.net.http.HttpTimeoutException slow) {
+                return DeleteEmail.CODE;          // it most likely sent it and answered late
+            } catch (IOException e) {
+                // can't reach the service at all: the link needs it too (it's where the link lands)
+                throw new ApiException(503, "The email service isn't answering. Try again in a minute.");
+            }
+        }
+        Map<String, Object> me = lookup();
+        String email = FirebaseLink.str(me.get("email"));
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("requestType", "EMAIL_SIGNIN");
+        body.put("email", email);
+        body.put("continueUrl", FirebaseLink.EMAIL_CODE_URL + "?del=" + FirebaseLink.uid());
+        body.put("canHandleCodeInApp", true);
+        try {
+            authCall("accounts:sendOobCode", body);
+        } catch (ApiException e) {
+            throw new ApiException(503, "We can't send more emails today. Try again tomorrow.");
+        }
+        return DeleteEmail.LINK;
+    }
+
+    /** Deleting with the code from the email: deletes the account if it's right. */
+    public void deleteWithCode(String code) throws IOException, InterruptedException, ApiException {
+        String digits = code == null ? "" : code.replaceAll("\\D", "");
+        if (digits.length() != 6) throw new ApiException(400, "Enter the 6 digits from the email.");
+        codeCall(Map.of("action", "deleteVerify", "idToken", FirebaseLink.token(), "code", digits));
+        deleteNow();
+    }
+
+    /** Has the link in the email been clicked? (Asked every few seconds while waiting.) */
+    public boolean deleteLinkClicked() throws IOException, ApiException {
+        Map<String, Object> r;
+        try {
+            r = FirebaseLink.emailCode(Map.of("action", "deleteCheck", "idToken", FirebaseLink.token()));
+        } catch (FirebaseLink.FirebaseException e) {
+            return false;
+        }
+        return Boolean.TRUE.equals(r.get("ok")) && Boolean.TRUE.equals(r.get("confirmed"));
+    }
+
+    /**
+     * Deletes the signed-in account for good (after it's been confirmed). {@code confirm}
+     * is the password -- or, for an account made through Google, the username.
+     */
+    public void deleteAccount(String token, char[] confirm)
+            throws IOException, InterruptedException, ApiException {
+        checkDeleteConfirm(confirm);
+        deleteNow();
+    }
+
+    /** Removes everything of the signed-in account, then the account itself. */
+    public void deleteNow() throws IOException, InterruptedException, ApiException {
+        String uid = FirebaseLink.uid();
+        Map<String, Object> p = FirebaseLink.asMap(dbGet("players/" + uid));
+        String username = FirebaseLink.str(p.get("username"));
         Map<String, Object> gone = new LinkedHashMap<>();
         gone.put("players/" + uid, null);
         gone.put("avatars/" + uid, null);
@@ -761,20 +920,56 @@ public final class AccountApiClient {
             if (e.permissionDenied()) throw new ApiException(409, "That username is taken. Try another one.");
             throw api(e);
         }
+        flagIfFamous(uid, username.trim(), name);
+    }
+
+    /**
+     * What a username may look like: 4 to 12 characters, lowercase letters, numbers, - and _,
+     * starting with a letter (so it's never just numbers). The database rules say the same.
+     */
+    static final String USERNAME_RULE = "[a-z][a-z0-9_-]{3,11}";
+
+    /** Why this username isn't allowed (a short line for the player), or null if it's fine. */
+    static String usernameProblem(String username) {
+        String u = username == null ? "" : username.trim();
+        if (u.length() < 4) return "Usernames need at least 4 characters.";
+        if (u.length() > 12) return "Usernames can be 12 characters at most.";
+        if (!Character.isLetter(u.charAt(0)) || u.charAt(0) > 'z') return "Usernames must start with a letter.";
+        if (!u.matches(USERNAME_RULE)) return "Usernames can only have lowercase letters, numbers, - and _.";
+        return null;
     }
 
     private static void checkUsername(String username) throws ApiException {
-        String u = username == null ? "" : username.trim();
-        if (!u.matches("[A-Za-z0-9_]{3,20}")) {
-            throw new ApiException(400, "Usernames are 3 to 20 letters, numbers or _.");
-        }
+        String problem = NameRules.usernameProblem(username);     // the shape, swear words, reserved names
+        if (problem != null) throw new ApiException(400, problem);
     }
 
     private static String cleanName(String name) throws ApiException {
         String n = name == null ? "" : name.trim().replaceAll("\\s+", " ");
-        if (n.length() < 2) throw new ApiException(400, "Your name needs at least 2 characters.");
-        if (n.length() > 30) n = n.substring(0, 30);
+        if (n.length() > 30) n = n.substring(0, 30).trim();     // (a long name from Google)
+        String problem = NameRules.profileNameProblem(n);
+        if (problem != null) throw new ApiException(400, problem);
         return n;
+    }
+
+    /**
+     * A name that looks like a famous player's (Magnus, mugnus, m4gnus...) is allowed, but
+     * noted under nameFlags/ for us to look at in the Firebase console. Never fails.
+     */
+    private static void flagIfFamous(String uid, String username, String name) {
+        String like = NameRules.looksLikeFamous(username);
+        if (like == null) like = NameRules.looksLikeFamous(name);
+        if (like == null || uid == null) return;
+        try {
+            Map<String, Object> f = new LinkedHashMap<>();
+            f.put("username", username == null ? "" : username);
+            f.put("name", name == null ? "" : name);
+            f.put("looksLike", like);
+            f.put("at", FirebaseLink.SERVER_TIME);
+            FirebaseLink.put("nameFlags/" + uid, f);
+        } catch (Exception e) {
+            System.err.println("Name check note not saved: " + e.getMessage());
+        }
     }
 
     /** After any sign-in: tell the Firebase link to act as this account from now on. */

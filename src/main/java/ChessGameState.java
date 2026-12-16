@@ -466,6 +466,8 @@ abstract class ChessGameState extends JFrame {
 
     // Remembered from the connection, which is closed by the time a result is recorded.
     Double knownOpponentRating;
+    /** A rated game in progress: its code (see RatedGuard), set on the first move; else null. */
+    String ratedCode;
     String knownOpponentName;
 
     final Runnable localPlayersListener = () -> SwingUtilities.invokeLater(() -> {
@@ -949,7 +951,7 @@ abstract class ChessGameState extends JFrame {
     static class CapturedMaterialStrip extends JComponent {
         CaptureSummary summary = new CaptureSummary();
         Font pieceFont = new Font("Segoe UI Symbol", Font.PLAIN, 21);
-        Font advFont = new Font("Arial", Font.BOLD, 19);
+        Font advFont = AnalysisTheme.display(19f);         // Baloo 2, like the rest of the game
         double visualScale = 1.0;
 
         CapturedMaterialStrip() {
@@ -969,7 +971,7 @@ abstract class ChessGameState extends JFrame {
         void setVisualScale(double scale) {
             visualScale = Math.max(0.01, scale);
             pieceFont = new Font("Segoe UI Symbol", Font.PLAIN, Math.max(8, (int) Math.round(21 * visualScale)));
-            advFont = new Font("Arial", Font.BOLD, Math.max(8, (int) Math.round(19 * visualScale)));
+            advFont = AnalysisTheme.display(Math.max(8, (int) Math.round(19 * visualScale)));
             setPreferredSize(new Dimension(
                 Math.max(1, (int) Math.round(280 * visualScale)),
                 Math.max(1, (int) Math.round(26 * visualScale))
@@ -1017,10 +1019,12 @@ abstract class ChessGameState extends JFrame {
         /** {@code count} copies of a piece's picture, overlapping a little; returns where the next group starts. */
         int drawGroup(Graphics2D g2, int pieceIndex, int count, int xStart) {
             if (count <= 0) return xStart;
-            // the set's pictures have some room around the piece, so they're drawn a bit
-            // bigger than the strip and centred on it
-            int size = Math.max(8, (int) Math.round(30 * visualScale));
-            int top = (getHeight() - size) / 2;
+            // the bottom of the strip can be hidden under the board below it, so the pieces
+            // stand on the same line as the "+1" next to them (which always shows) and never
+            // reach lower than that
+            int baseline = Math.max(1, (int) Math.round(20 * visualScale));
+            int size = Math.max(8, (int) Math.round(22 * visualScale));
+            int top = Math.max(0, baseline - size + Math.max(1, size / 12));   // (the picture has a little room under the piece)
             int step = Math.max(1, size * 11 / 20);               // each one overlaps the last
             java.awt.image.BufferedImage img = Piece.image(summary.capturedWhite, pieceIndex);
             int x = xStart;
@@ -1616,6 +1620,10 @@ abstract class ChessGameState extends JFrame {
     /** The opponent's country (online), once looked up from their account. */
     String opponentCountry;
     String opponentCountryFor;
+    /** Your own country, from your account (followed live, like your opponent's). */
+    String myCountry;
+    String myCountryFor;
+    FirebaseLink.Listening myCountryWatch, opponentCountryWatch;
 
     /** This game ended with you resigning: the loading screens after it are quick. */
     boolean resignedHere;

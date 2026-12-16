@@ -454,14 +454,41 @@ public class BotPanel extends JPanel {
         lockedCardOpen = true;
         try {
             JComponent face = new JComponent() {
+                // pops in after the popup lands; then the lock drops on and swings once
+                private long start;
+                private javax.swing.Timer tick;
+
+                private float ms() {
+                    if (start == 0) {
+                        if (isPaintingForPrint() || !isShowing()) return 0f;
+                        start = System.nanoTime();
+                        tick = new javax.swing.Timer(15, e -> { repaint(); if (ms() > 1500) ((javax.swing.Timer) e.getSource()).stop(); });
+                        tick.start();
+                    }
+                    return (System.nanoTime() - start) / 1e6f;
+                }
+
+                private float back(float p, float c1) {
+                    float c3 = c1 + 1f, q = p - 1f;
+                    return 1f + c3 * q * q * q + c1 * q * q;
+                }
+
                 @Override protected void paintComponent(Graphics g0) {
+                    float ms = ms();
+                    float fp = Math.max(0f, Math.min(1f, (ms - 60f) / 340f));
+                    if (fp <= 0f) return;
                     Graphics2D g = (Graphics2D) g0.create();
                     g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
                     g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC);
+                    float sc = 0.55f + 0.45f * back(fp, 2f);
+                    g.translate(getWidth() / 2f, getHeight() / 2f);
+                    g.scale(sc, sc);
+                    g.translate(-getWidth() / 2f, -getHeight() / 2f);
+                    g.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER, Math.min(1f, fp * 1.6f)));
                     int d = Math.min(getWidth(), getHeight()) - 8;
                     int x = (getWidth() - d) / 2, y = 2;
                     RoundRectangle2D box = new RoundRectangle2D.Float(x, y, d, d, d * 0.22f, d * 0.22f);
-                    g.setColor(new Color(150, 110, 220));
+                    g.setColor(new Color(226, 170, 22));
                     g.fill(box);
                     if (portrait != null) {
                         Shape old = g.getClip();
@@ -471,7 +498,19 @@ public class BotPanel extends JPanel {
                         g.setClip(old);
                     }
                     float b = d * 0.34f;
-                    MainMenu.paintLockBadge(g, x + d - b * 0.30f, y + d - b * 0.30f, b);
+                    float lp = Math.max(0f, Math.min(1f, (ms - 380f) / 300f));
+                    if (lp > 0f) {
+                        // the lock drops on from above, then swings and settles
+                        float lx = x + d - b * 0.30f, ly = y + d - b * 0.30f;
+                        float t = ms - 380f - 300f;
+                        float swing = t > 0 ? (float) (Math.sin(t / 70f) * Math.exp(-t / 220f)) * 18f : 0f;
+                        Graphics2D gl = (Graphics2D) g.create();
+                        gl.translate(0, (1f - back(lp, 1.6f)) * -d * 0.25f);
+                        gl.rotate(Math.toRadians(swing), lx, ly - b * 0.5f);
+                        gl.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER, Math.min(1f, lp * 2f)));
+                        MainMenu.paintLockBadge(gl, lx, ly, b);
+                        gl.dispose();
+                    }
                     g.dispose();
                 }
             };

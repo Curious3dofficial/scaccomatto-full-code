@@ -262,10 +262,22 @@ public class ChessGame extends ChessGameLayout {
                             refreshPlayerRows();
                         });
                     }
+                    @Override public void onOpponentSanction(String kind, long durationMs) {
+                        SwingUtilities.invokeLater(() -> onOpponentSanction(kind, durationMs));
+                    }
+                    @Override public void onVersionMismatch(String theirs) {
+                        SwingUtilities.invokeLater(() -> onVersionMismatch(theirs));
+                    }
                     @Override public void onOpponentTyping() {
                         SwingUtilities.invokeLater(() -> { if (chatPanel != null) chatPanel.opponentTyping(); });
                     }
                 });
+                // the other side's version may have arrived before this game was listening
+                String theirVersion = this.networkManager.opponentVersion();
+                if (theirVersion != null && !theirVersion.equals(AppVersion.CURRENT)) {
+                    SwingUtilities.invokeLater(() -> onVersionMismatch(theirVersion));
+                }
+                Sanctions.onChange(sanctionWatcher);      // punished mid-game: said in the chat, both sides
                 this.onlineInitialSeconds = initialTime;
                 this.networkManager.setResumeEnabled(true);   // a dropped link is retried, not game over
             }
@@ -1235,6 +1247,7 @@ public class ChessGame extends ChessGameLayout {
             uciMoves.append(uci);
         }
 
+        noteRatedGame();
         if (onlineMode && networkManager != null && !applyingRemoteNetworkEvent) {
             networkManager.sendMove(fr, fc, tr, tc, promotion == null ? "" : promotion);
             TurnReminder.cancel();                    // you've moved: no reminder needed
@@ -1257,7 +1270,12 @@ public class ChessGame extends ChessGameLayout {
             showReconnectBanner();
             if (reconnectTicker != null) reconnectTicker.stop();
             reconnectTicker = new Timer(200, e -> {
-                if (!isDisplayable()) {          // this game window was closed meanwhile
+                // this game was closed meanwhile. (The game usually shows inside the main
+                // window, not in its own one, so ask the board: the game's own window is
+                // never on screen then, which used to stop the countdown -- and the
+                // reconnecting -- straight away.)
+                boolean open = board != null ? board.isDisplayable() : isDisplayable();
+                if (!open) {
                     ((Timer) e.getSource()).stop();
                     NetworkManager net = networkManager;
                     if (net != null) net.stopReconnecting();
@@ -1588,6 +1606,12 @@ public class ChessGame extends ChessGameLayout {
     }
 
     void cleanupEmbeddedGame() {
+        Sanctions.removeOnChange(sanctionWatcher);
+        // stop following the players' countries
+        if (myCountryWatch != null) { myCountryWatch.stop(); myCountryWatch = null; }
+        if (opponentCountryWatch != null) { opponentCountryWatch.stop(); opponentCountryWatch = null; }
+        myCountryFor = null;
+        opponentCountryFor = null;
         TurnReminder.dispose();
         if (themedGameHistoryPanel != null) themedGameHistoryPanel.disableArrowKeys();
         LocalPlayers.removeListener(localPlayersListener);

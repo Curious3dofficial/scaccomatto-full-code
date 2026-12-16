@@ -57,6 +57,85 @@ final class BigPopup {
     private static final Color L_TITLE = new Color(28, 22, 14);
     private static final Color L_TEXT = new Color(122, 110, 94);
 
+    // ── the redesigned popup (dark card, an icon tile in the board's colour on top) ──
+    /** Size of the redesigned popup's parts: mockup px times this. */
+    static final float PS = popScale();
+
+    private static float popScale() {
+        try {
+            int h = GraphicsEnvironment.getLocalGraphicsEnvironment().getMaximumWindowBounds().height;
+            return Math.max(1f, Math.min(1.5f, h * 0.95f / 840f)) * 1.2f;
+        } catch (Exception e) {
+            return 1.4f;
+        }
+    }
+
+    static float d(float v) { return v * PS; }
+
+    /** The board's dark squares: the main colour of every popup now. */
+    static final Color BOARD = new Color(226, 170, 22);
+    static final Color BOARD_LEDGE = new Color(169, 126, 16);
+    static final Color P_CARD = new Color(35, 34, 40);
+    static final Color P_BTN = new Color(46, 45, 53);
+    static final Color P_BTN_LEDGE = new Color(25, 24, 29);
+    static final Color P_BTN_INK = new Color(233, 232, 238);
+    static final Color P_RED = new Color(217, 83, 74);
+    static final Color P_RED_LEDGE = new Color(162, 52, 45);
+    static final Color P_TEXT = new Color(156, 154, 166);
+    static final Color P_INK_DARK = new Color(31, 26, 20);
+    // the light card: same layout, over the app's light screens (menus, Settings)
+    static final Color PL_CARD = new Color(255, 255, 255);
+    static final Color PL_EDGE = new Color(232, 226, 214);
+    static final Color PL_TITLE = new Color(31, 26, 20);
+    static final Color PL_TEXT = new Color(122, 110, 94);
+    static final Color PL_BTN = new Color(243, 240, 233);
+    static final Color PL_BTN_LEDGE = new Color(221, 214, 200);
+    static final Color PL_BTN_INK = new Color(48, 40, 30);
+
+    private static final Font INTER_SEMI = loadSemi();
+
+    private static Font loadSemi() {
+        try (java.io.InputStream in = BigPopup.class.getResourceAsStream("/assets/fonts/Inter-SemiBold.ttf")) {
+            if (in != null) return Font.createFont(Font.TRUETYPE_FONT, in);
+        } catch (Exception ignored) {
+        }
+        return null;
+    }
+
+    /** Inter SemiBold (the buttons' words). */
+    static Font semi(float px) {
+        return INTER_SEMI != null ? INTER_SEMI.deriveFont(px) : UiFonts.subtext(px).deriveFont(Font.BOLD);
+    }
+
+    /** The purple of the message / question popups (icon tile and main button). */
+    static final Color PURPLE = new Color(84, 67, 120);
+    static final Color PURPLE_LEDGE = new Color(56, 42, 85);
+
+    /** The icon tile's and main button's colour: red for something risky, purple otherwise. */
+    static Color accentFor(Tone t) { return t == Tone.DANGER ? P_RED : PURPLE; }
+
+    static Color ledgeFor(Color fill) {
+        if (fill.equals(P_RED)) return P_RED_LEDGE;
+        if (fill.equals(BOARD)) return BOARD_LEDGE;
+        if (fill.equals(PURPLE)) return PURPLE_LEDGE;
+        return new Color(Math.round(fill.getRed() * 0.7f), Math.round(fill.getGreen() * 0.7f), Math.round(fill.getBlue() * 0.7f));
+    }
+
+    /** Dark words on a light colour (the gold), white on a dark one. */
+    static Color inkOn(Color fill) {
+        double light = 0.299 * fill.getRed() + 0.587 * fill.getGreen() + 0.114 * fill.getBlue();
+        return light > 150 ? P_INK_DARK : Color.WHITE;
+    }
+
+    /** "GOT IT" -> "Got it" (labels written in capitals for the old look); "OK" stays. */
+    static String sentence(String s) {
+        if (s == null) return "";
+        String t = s.trim();
+        if (t.length() <= 2 || !t.equals(t.toUpperCase()) || t.equals(t.toLowerCase())) return t;
+        String low = t.toLowerCase();
+        return Character.toUpperCase(low.charAt(0)) + low.substring(1);
+    }
+
     /** Whether the popup being made right now is the light one (read by its card's parts). */
     private static boolean pendingLight;
 
@@ -88,6 +167,12 @@ final class BigPopup {
     /** Client property: an extra that draws itself to any size, so it's scaled with the popup (and shrunk to fit). */
     static final String SCALES = "bigpopup.scalesWithCard";
 
+    /** True if this component sits in a light popup card (so an extra can match its colours). */
+    static boolean isLightCard(Component c) {
+        for (Component p = c; p != null; p = p.getParent()) if (p instanceof Card) return ((Card) p).light;
+        return false;
+    }
+
     /** Extras for one popup (the result window uses these). */
     static final class Options {
         /** An X in the top-right corner (does what Esc does). */
@@ -100,6 +185,10 @@ final class BigPopup {
         boolean[] paid;
         /** Gets a handle to change the buttons while it's open. */
         java.util.function.Consumer<Handle> onOpen;
+        /** Opens without the popup sound (the game-over window: the game already made its sound). */
+        boolean silent;
+        /** Opens fully at once, no grow/fade (e.g. already there when the loading curtains open). */
+        boolean instant;
     }
 
     /** Changes an open popup's buttons, or closes it (any thread). */
@@ -181,7 +270,7 @@ final class BigPopup {
         }
         Tone t = tone == null ? Tone.PRIMARY : tone;
         Icon i = icon == null ? Icon.NONE : icon;
-        pendingLight = lightFor(owner);
+        pendingLight = lightFor(owner);       // light card over the light screens, dark over the game
         String ti = title == null ? "" : title, me = message == null ? "" : message;
         // part of the app's own window (drawn on its top layer); a separate window only when
         // there's no app window to draw in (e.g. before it has opened)
@@ -208,6 +297,10 @@ final class BigPopup {
     /** A window-popup (like the result window) is up over the app: draw on top of that instead. */
     private static boolean blockedByWindow(Window frame) {
         for (Window w : frame.getOwnedWindows()) {
+            // a popup drawn inside the window doesn't block: another one stacks on top of it
+            // (it used to make the next popup -- e.g. a friend's challenge over the Account
+            // panel -- open as a real, separate window)
+            if (w instanceof InDialog && ((InDialog) w).inside()) continue;
             if (w.isShowing() && w instanceof Dialog && ((Dialog) w).isModal()) return true;
         }
         return false;
@@ -228,17 +321,22 @@ final class BigPopup {
         d.setUndecorated(true);
         int[] choice = {cancel};
         Card card = new Card(d::dispose, tone, icon, title, message, extra, labels, primary, cancel, choice);
+        if (card.options != null && card.options.silent) d.getRootPane().putClientProperty(PopupSound.SILENT, Boolean.TRUE);
         Rectangle screen = owner != null && owner.getGraphicsConfiguration() != null
                 ? owner.getGraphicsConfiguration().getBounds()
                 : GraphicsEnvironment.getLocalGraphicsEnvironment().getDefaultScreenDevice().getDefaultConfiguration().getBounds();
         Dimension size = cardSize(screen, screen.width, screen.height);
+        if (card.compact) {
+            int cw = card.compactWidth(screen.width);
+            size = new Dimension(cw, card.compactHeight(cw, Math.round(screen.height * 0.9f)));
+        }
         card.setOpaque(true);
-        card.setBackground(card.light ? L_CARD_BOTTOM : CARD_BOTTOM);
+        card.setBackground(card.compact ? (card.light ? PL_CARD : P_CARD) : card.light ? L_CARD_BOTTOM : CARD_BOTTOM);
         card.setPreferredSize(size);
         d.setContentPane(card);
         d.pack();
         try {
-            float arc = 56 * size.width / 1344f;
+            float arc = card.compact ? d(52) : 56 * size.width / 1344f;
             d.setShape(new RoundRectangle2D.Float(0, 0, size.width, size.height, arc, arc));
         } catch (Exception ignored) {
         }
@@ -295,7 +393,7 @@ final class BigPopup {
         private java.awt.image.BufferedImage combo, backdrop;
         private Rectangle backdropArea;
         private int shadowPad;
-        private float scale = 1f, alpha = 1f;
+        private float scale = 1f, alpha = 1f, lift = 0f;
         private boolean animating, closing, finished;
         private Timer anim;
         private Component focusBefore;
@@ -305,6 +403,8 @@ final class BigPopup {
         /** The app window's own key shortcuts, switched off while a dialog in here takes typing. */
         private final List<Object[]> parked = new ArrayList<>();
         private ComponentAdapter follow;
+        /** The soft blur over everything behind (account panels), or null. */
+        private Blur blur;
         /** In-place dialogs: distance from the window edges it's anchored to. */
         private Point place;
         private boolean placeRight, placeBottom;
@@ -360,7 +460,7 @@ final class BigPopup {
             JLayeredPane layers = frame.getLayeredPane();
             if (host != null) {
                 fixedSize = host.cardSize(frame, layers);
-                cornerArc = host.dialog.inPlace ? host.shapeArc() : 56 * fixedSize.width / 1344f;
+                cornerArc = host.dialog.inPlace || host.dialog.fullBleed ? host.shapeArc() : 56 * fixedSize.width / 1344f;
                 if (!floating()) park(frame.getRootPane());
             }
             Rectangle screen = frame.getGraphicsConfiguration() != null
@@ -368,13 +468,27 @@ final class BigPopup {
             Dimension size = fixedSize != null ? fixedSize : cardSize(screen, layers.getWidth(), layers.getHeight());
             // a plain popup is only as tall as what's in it (no big empty band)
             // (and may grow past 16:9 when what's in it needs the room, up to most of the window)
-            if (fixedSize == null && card instanceof Card) {
+            if (fixedSize == null && card instanceof Card && ((Card) card).compact) {
+                // the redesigned popup: its own width, as tall as what's in it
+                Card c = (Card) card;
+                int cw = c.compactWidth(layers.getWidth());
+                size = new Dimension(cw, c.compactHeight(cw, Math.round(layers.getHeight() * 0.92f)));
+                cornerArc = d(52);
+            } else if (fixedSize == null && card instanceof Card) {
                 int roomH = Math.max(size.height, Math.round(layers.getHeight() * 0.92f));
                 size = new Dimension(size.width, ((Card) card).fittedHeight(size.width, size.height, roomH));
             }
             card.setSize(size);
             setBounds(0, 0, layers.getWidth(), layers.getHeight());
-            layers.add(this, Integer.valueOf(JLayeredPane.POPUP_LAYER.intValue() + 60 + ALL.size()));
+            int layer = JLayeredPane.POPUP_LAYER.intValue() + 60 + ALL.size() * 2 + 1;
+            // the blur: only over the screen itself, so only when no other panel is open --
+            // a panel opening over another one leaves that one (and the blur under it) as they are
+            if ((host != null && host.dialog.blurBehind && !floating() || compactCard()) && !anotherOpen()) {
+                blur = new Blur(layers);                     // (made before this popup is in the picture)
+                blur.covered = () -> animating ? animPane.getBounds() : card.isVisible() ? card.getBounds() : null;
+                layers.add(blur, Integer.valueOf(layer - 1));
+            }
+            layers.add(this, Integer.valueOf(layer));
             ALL.add(this);
             centre();
             card.doLayout();
@@ -398,24 +512,16 @@ final class BigPopup {
             });
             makeShadow();
             lastOpenNanos = System.nanoTime();
-            if (host == null || !Boolean.TRUE.equals(host.root.getClientProperty(PopupSound.SILENT))) {
+            boolean quiet = card instanceof Card && ((Card) card).options != null && ((Card) card).options.silent;
+            if (!quiet && (host == null || !Boolean.TRUE.equals(host.root.getClientProperty(PopupSound.SILENT)))) {
                 // the popup sound comes half a second after it opens (if it's still open then)
                 Timer chime = new Timer(500, e -> { if (!closing && !finished) SoundManager.playExtraSound("popup.wav"); });
                 chime.setRepeats(false);
                 chime.start();
             }
-            // open: grow from 94% and fade in
-            shot = snapshot();
-            card.setVisible(false);
-            startFrames();
-            run(OPEN_MS, t -> {
-                float e = 1f - (1f - t) * (1f - t);                 // ease-out-quad
-                scale = OPEN_FROM + (1f - OPEN_FROM) * e;
-                alpha = e;
-            }, () -> {
+            Runnable opened = () -> {
                 scale = 1f;
                 alpha = 1f;
-                endFrames();
                 card.setVisible(true);
                 if (floating()) {
                     if (host.dialog.isAutoRequestFocus()) host.focusFirst();   // (the rematch offer never takes the keys)
@@ -425,8 +531,61 @@ final class BigPopup {
                     requestFocusInWindow();
                 }
                 paintNow();
-            });
+            };
+            boolean instant = card instanceof Card && ((Card) card).options != null && ((Card) card).options.instant
+                    || host != null && host.dialog.instantOpen;
+            if (instant) {
+                opened.run();                                       // there at once, no animation
+            } else {
+                // open: grow from 94% and fade in
+                shot = snapshot();
+                card.setVisible(false);
+                startFrames();
+                if (playful() && host != null && host.dialog.riseIn) {
+                    // fades in while rising into place; the blur behind comes in exactly as fast
+                    float from = Math.max(1f, getHeight() * 0.028f);
+                    run(RISE_OPEN_MS, t -> {
+                        float q = 1f - t, e = 1f - q * q * q;            // ease-out-cubic
+                        scale = 1f;
+                        alpha = e;
+                        lift = from * (1f - e);
+                        blurTo(e);
+                    }, () -> {
+                        lift = 0f;
+                        endFrames();
+                        blurTo(1f);
+                        opened.run();
+                        if (blur != null) blur.repaint();
+                    });
+                } else if (playful()) {
+                    // the account panels: pop in from small, overshooting a touch and springing
+                    // back (no long fade); the blur behind comes in in step with it
+                    run(PLAY_OPEN_MS, t -> {
+                        scale = 0.78f + 0.22f * backOut(t, 2.4f);
+                        alpha = Math.min(1f, t / 0.28f);
+                        blurTo(t * t * (3f - 2f * t));
+                    }, () -> {
+                        endFrames();
+                        blurTo(1f);
+                        opened.run();
+                        if (blur != null) blur.repaint();
+                    });
+                } else run(OPEN_MS, t -> {
+                    float e = 1f - (1f - t) * (1f - t);             // ease-out-quad
+                    scale = OPEN_FROM + (1f - OPEN_FROM) * e;
+                    alpha = e;
+                }, () -> {
+                    endFrames();
+                    opened.run();
+                });
+            }
             if (block) loop.enter();                                // waits here, the app keeps running
+        }
+
+        /** Is some other panel open (not just finishing closing)? */
+        private static boolean anotherOpen() {
+            for (InWindow w : ALL) if (!w.closing && !w.finished) return true;
+            return false;
         }
 
         /** A dialog in here changed size (packed again): the card follows. */
@@ -434,17 +593,35 @@ final class BigPopup {
             if (host == null || finished) return;
             JLayeredPane layers = frame.getLayeredPane();
             Dimension size = host.cardSize(frame, layers);
+            Rectangle was = card.getBounds();
             if (!size.equals(card.getSize())) {
                 fixedSize = size;
-                cornerArc = host.dialog.inPlace ? host.shapeArc() : 56 * size.width / 1344f;
+                cornerArc = host.dialog.inPlace || host.dialog.fullBleed ? host.shapeArc() : 56 * size.width / 1344f;
                 card.setSize(size);
                 centre();
-                if (!animating) makeShadow();
+                // the soft shadow is costly to make: while the card keeps changing size (growing
+                // smoothly to a new page) the old one is stretched to fit, and it's made afresh
+                // once the size settles
+                if (!animating) {
+                    if (shadow == null) makeShadow();
+                    else {
+                        if (reshadow == null) {
+                            reshadow = new Timer(140, e -> { if (!finished && !animating) { makeShadow(); repaint(); } });
+                            reshadow.setRepeats(false);
+                        }
+                        reshadow.restart();
+                    }
+                }
             }
             card.doLayout();
             card.validate();
-            repaint();
+            // only where the card was and is now (not the whole window)
+            Rectangle r = was.union(card.getBounds());
+            r.grow(shadowPad + 8, shadowPad + 8);
+            repaint(r);
         }
+
+        private Timer reshadow;
 
         /** Switches off the app window's shortcut keys (they'd fire while typing in the dialog). */
         private void park(Component c) {
@@ -472,6 +649,29 @@ final class BigPopup {
             parked.clear();
         }
 
+        static final float PLAY_OPEN_MS = 340f, PLAY_CLOSE_MS = 230f;
+        static final float RISE_OPEN_MS = 300f;
+
+        /** The account panels open and close the playful way. */
+        private boolean playful() {
+            return host != null && host.dialog.fullBleed && !floating() || compactCard();
+        }
+
+        /** The redesigned message / question popup: pops in like the account panels, blur behind. */
+        private boolean compactCard() { return card instanceof Card && ((Card) card).compact; }
+
+        private static float backOut(float p, float c1) {
+            float c3 = c1 + 1f, q = p - 1f;
+            return 1f + c3 * q * q * q + c1 * q * q;
+        }
+
+        /** The blur behind, set in step with the card's own frames. */
+        private void blurTo(float a) {
+            if (blur == null) return;
+            if (animating) blur.setAlphaQuiet(a);           // (the frames draw it)
+            else { blur.setAlphaQuiet(a); blur.repaint(); }
+        }
+
         /** Closes with the shrink-and-fade, then hands the answer back. */
         void close() {
             if (closing || finished) return;
@@ -483,6 +683,37 @@ final class BigPopup {
             card.setVisible(false);
             startFrames();
             float fromScale = scale, fromAlpha = alpha;
+            if (playful() && host != null && host.dialog.riseIn) {
+                // the opening played backwards: fades out sinking back down, the blur clearing
+                // exactly as fast
+                float fromBlur = blur == null ? 0f : blur.alpha, fromLift = lift;
+                float to = Math.max(1f, getHeight() * 0.028f);
+                run(RISE_OPEN_MS, t -> {
+                    float e = t * t * t;                             // ease-in-cubic (open's ease-out, reversed)
+                    scale = 1f;
+                    alpha = fromAlpha * (1f - e);
+                    lift = fromLift + (to - fromLift) * e;
+                    blurTo(fromBlur * (1f - e));
+                }, this::finish);
+                return;
+            }
+            if (playful()) {
+                // a little puff up first, then it zips away small (picking up speed); the blur
+                // clears in step
+                float fromBlur = blur == null ? 0f : blur.alpha;
+                run(PLAY_CLOSE_MS, t -> {
+                    if (t < 0.22f) {
+                        float p = t / 0.22f;
+                        scale = fromScale + 0.04f * (float) Math.sin(p * Math.PI / 2);
+                    } else {
+                        float p = (t - 0.22f) / 0.78f;
+                        scale = (fromScale + 0.04f) + (0.6f - fromScale - 0.04f) * p * p;
+                    }
+                    alpha = fromAlpha * (1f - (float) Math.pow(Math.max(0f, (t - 0.25f) / 0.75f), 1.4));
+                    blurTo(fromBlur * (1f - t));
+                }, this::finish);
+                return;
+            }
             run(CLOSE_MS, t -> {
                 float e = 1f - (1f - t) * (1f - t);                 // ease-out-quad: shrinks right away
                 scale = fromScale + (CLOSE_TO - fromScale) * e;
@@ -505,6 +736,10 @@ final class BigPopup {
                 p.repaint(r.x, r.y, r.width, r.height);
             }
             if (follow != null) frame.getLayeredPane().removeComponentListener(follow);
+            if (blur != null) {
+                if (blur.alpha > 0.01f) blur.fade(false);            // (closed some other way: it clears now)
+                else blur.gone();
+            }
             unpark();
             boolean hadKeys = false;
             Component f = KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
@@ -587,6 +822,16 @@ final class BigPopup {
             g.dispose();
             // the part of the window behind that the animation covers (this popup left out), drawn once
             JLayeredPane layers = frame.getLayeredPane();
+            if (playful() && blur != null && blur.sharp != null) {
+                // the whole window each frame: the sharp picture, the blur coming (or going) in
+                // step, and the card -- so the three never drift apart
+                backdropArea = new Rectangle(0, 0, layers.getWidth(), layers.getHeight());
+                backdrop = blur.sharp;
+                animating = true;
+                animPane.setBounds(backdropArea);
+                add(animPane, 0);
+                return;
+            }
             Rectangle area = card.getBounds();
             area.grow(shadowPad + 4, shadowPad + 4);
             area = area.intersection(new Rectangle(0, 0, layers.getWidth(), layers.getHeight()));
@@ -604,7 +849,7 @@ final class BigPopup {
             Component[] kids = layers.getComponents();
             for (int i = kids.length - 1; i >= 0; i--) {
                 Component c = kids[i];
-                if (c == this || !c.isVisible() || c.getWidth() <= 0 || c.getHeight() <= 0) continue;
+                if (c == this || c == blur || !c.isVisible() || c.getWidth() <= 0 || c.getHeight() <= 0) continue;
                 if (c instanceof InWindow && layers.getLayer(c) >= layers.getLayer(this)) continue;
                 Graphics2D cg = (Graphics2D) b.create(c.getX(), c.getY(), c.getWidth(), c.getHeight());
                 try {
@@ -705,11 +950,21 @@ final class BigPopup {
                 Graphics2D g = (Graphics2D) g0.create();
                 g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
                 g.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY);
-                if (backdrop != null) g.drawImage(backdrop, 0, 0, null);
+                if (blur != null && blur.live()) {
+                    // over the turning picture: everything live, the picture blurring in step
+                    // (no still snapshot of it, so it never jumps)
+                    Graphics2D lg = (Graphics2D) g.create();
+                    lg.translate(-getX(), -getY());
+                    blur.paintLiveFrame(lg);
+                    lg.dispose();
+                } else {
+                    if (backdrop != null) g.drawImage(backdrop, 0, 0, null);
+                    if (blur != null) blur.paintPart(g, getBounds());      // the blur, as far as it's in now
+                }
                 if (combo != null) {
                     Rectangle c = card.getBounds();
                     float cx = c.x + c.width / 2f - getX(), cy = c.y + c.height / 2f - getY();
-                    g.translate(cx, cy);
+                    g.translate(cx, cy + lift);
                     g.scale(scale, scale);
                     g.translate(-cx, -cy);
                     if (alpha < 1f) g.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER, Math.max(0f, alpha)));
@@ -744,6 +999,10 @@ final class BigPopup {
          * Kept for the next popup of the same size.
          */
         private void makeShadow() {
+            if (host != null && host.dialog.noShadow) {
+                shadow = null;
+                return;
+            }
             // a small thing kept in place gets the same soft shadow as a full-size popup
             float u = host != null && host.dialog.inPlace
                     ? Math.max(0.6f, frame.getLayeredPane().getWidth() * 0.7f / 1344f) : card.getWidth() / 1344f;
@@ -760,8 +1019,9 @@ final class BigPopup {
             g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
             g.setColor(new Color(0, 0, 0, 96));
             float arc = (cornerArc >= 0 ? cornerArc : 56 * u) / k;
-            g.fill(new RoundRectangle2D.Float(shadowPad / (float) k, (shadowPad + 12 * u) / k,
-                    card.getWidth() / (float) k, card.getHeight() / (float) k, arc, arc));
+            int top = host != null ? host.dialog.shadowTop : 0;
+            g.fill(new RoundRectangle2D.Float(shadowPad / (float) k, (shadowPad + top + 12 * u) / k,
+                    card.getWidth() / (float) k, (card.getHeight() - top) / (float) k, arc, arc));
             g.dispose();
             // blur radius in the small picture: wide enough to be soft, small enough that it
             // fades to nothing well inside the picture's edges
@@ -819,11 +1079,15 @@ final class BigPopup {
                 g.dispose();
                 return;
             }
-            g.translate(cx, cy);
+            g.translate(cx, cy + lift);
             g.scale(scale, scale);
             g.translate(-cx, -cy);
             if (alpha < 1f) g.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER, Math.max(0f, alpha)));
-            if (shadow != null) g.drawImage(shadow, c.x - shadowPad, c.y - shadowPad, null);
+            if (shadow != null) {             // (stretched while the card is changing size)
+                int sw = c.width + shadowPad * 2, sh = c.height + shadowPad * 2;
+                if (shadow.getWidth() == sw && shadow.getHeight() == sh) g.drawImage(shadow, c.x - shadowPad, c.y - shadowPad, null);
+                else g.drawImage(shadow, c.x - shadowPad, c.y - shadowPad, sw, sh, null);
+            }
             if (animating && shot != null) g.drawImage(shot, c.x, c.y, null);
             g.dispose();
         }
@@ -892,6 +1156,8 @@ final class BigPopup {
         private final JComponent closeX;
         /** The light look (see {@link #lightFor}). */
         final boolean light = pendingLight;
+        /** The redesigned popup (everything but a scaling extra, like the old result window). */
+        final boolean compact;
 
         Card(Runnable closer, Tone tone, Icon icon, String title, String message, JComponent extra,
              String[] labels, int primary, int cancel, int[] choice) {
@@ -903,6 +1169,7 @@ final class BigPopup {
             this.icon = icon;
             this.title = title;
             this.extra = extra;
+            this.compact = !(extra != null && Boolean.TRUE.equals(extra.getClientProperty(SCALES)));
             this.primary = primary;
             this.cancel = cancel;
             this.choice = choice;
@@ -922,7 +1189,7 @@ final class BigPopup {
             for (int i = 0; i < labels.length; i++) {
                 final int idx = i;
                 Color fill = options != null && options.fills != null && i < options.fills.length && options.fills[i] != null
-                        ? options.fills[i] : (i == primary ? tone.color : null);
+                        ? options.fills[i] : (i == primary ? accentFor(tone) : null);
                 PopButton b = new PopButton(labels[i], fill, () -> press(idx));
                 b.paid = options != null && options.paid != null && i < options.paid.length && options.paid[i];
                 buttons.add(b);
@@ -950,7 +1217,8 @@ final class BigPopup {
             // instant (it redraws the whole window) made the click stutter into what
             // sounded like two clicks
             closingSoon = true;
-            Timer later = new Timer(45, e -> closer.run());
+            if (idx >= 0 && idx < buttons.size()) buttons.get(idx).shine();
+            Timer later = new Timer(110, e -> closer.run());
             later.setRepeats(false);
             later.start();
         }
@@ -969,6 +1237,7 @@ final class BigPopup {
          * (players' pictures) keeps its full size.
          */
         int fittedHeight(int w, int maxH, int roomH) {
+            if (compact) return compactHeight(w, roomH);
             setSize(w, maxH);
             if (hero()) return maxH;
             float u = u();
@@ -1020,6 +1289,7 @@ final class BigPopup {
 
         @Override
         public void doLayout() {
+            if (compact) { compactLayout(); return; }
             float u = u();
             int w = getWidth();
             // buttons
@@ -1100,6 +1370,7 @@ final class BigPopup {
             g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
             g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
             g.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE);
+            if (compact) { compactPaint(g); g.dispose(); return; }
             int w = getWidth(), h = getHeight();
             float u = u();
             float arc = 56 * u;
@@ -1134,6 +1405,206 @@ final class BigPopup {
             }
             // (Enter and Esc still work -- they're just not written under the buttons)
             g.dispose();
+        }
+
+        // ── the redesigned card ──────────────────────────────────────────────
+
+        // after the card lands: the icon tile drops in (and wobbles; a red one shakes),
+        // then the words and buttons rise in a few steps
+        private long introStart;
+        private javax.swing.Timer introTimer;
+
+        private float introMs() {
+            if (introStart == 0) {
+                if (isPaintingForPrint() || !isShowing()) return 0f;
+                introStart = System.nanoTime();
+                introTimer = new javax.swing.Timer(15, e -> {
+                    repaint();
+                    if (introPeek() > 1100) ((javax.swing.Timer) e.getSource()).stop();
+                });
+                introTimer.setCoalesce(true);
+                introTimer.start();
+            }
+            return introPeek();
+        }
+
+        private float introPeek() { return introStart == 0 ? 0f : (System.nanoTime() - introStart) / 1e6f; }
+
+        private static float clamp01(float v) { return Math.max(0f, Math.min(1f, v)); }
+
+        private static float outCubic(float p) { float q = 1f - p; return 1f - q * q * q; }
+
+        private static float backOut2(float p, float c1) {
+            float c3 = c1 + 1f, q = p - 1f;
+            return 1f + c3 * q * q * q + c1 * q * q;
+        }
+
+        @Override
+        protected void paintChildren(Graphics g) {
+            if (!compact || (introStart != 0 && introPeek() > 700)) { super.paintChildren(g); return; }
+            // each part drawn by Swing's own child painting, clipped to it, shifted and faded
+            // (calling a child's paint directly drew a ghost copy of the card into it)
+            for (Component c : getComponents()) {
+                if (!c.isVisible() || c.getWidth() <= 0 || c.getHeight() <= 0) continue;
+                float delay = c == closeX ? 200 : c instanceof PopButton ? 120 + 30 * buttons.indexOf(c) : c == extra ? 80 : 40;
+                float p = clamp01((introPeek() - delay) / 280f);
+                if (p <= 0f) continue;
+                Graphics2D cg = (Graphics2D) g.create();
+                cg.clip(new Rectangle(c.getX(), c.getY() - Math.round(d(20)), c.getWidth(), c.getHeight() + Math.round(d(40))));
+                cg.translate(0, Math.round((1f - outCubic(p)) * d(14)));
+                cg.clip(c.getBounds());
+                if (p < 1f) cg.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER, clamp01(p * 1.4f)));
+                super.paintChildren(cg);
+                cg.dispose();
+            }
+        }
+
+        private int pad() { return Math.round(d(34)); }
+
+        /** As wide as the mockup, or wider when what's in it needs the room. */
+        int compactWidth(int maxW) {
+            int w = Math.round(d(460));
+            if (extra != null) w = Math.max(w, extra.getPreferredSize().width + 2 * pad());
+            return Math.max(Math.round(d(300)), Math.min(w, Math.round(maxW * 0.94f)));
+        }
+
+        private final List<String> titleLines = new ArrayList<>();
+
+        private Font cTitleFont() { return MainMenu.variantDisplayFont(d(32)); }
+
+        private float cTitleLineH() { return getFontMetrics(cTitleFont()).getAscent() * 1.12f; }
+
+        private float tileSize() { return icon == Icon.NONE ? 0 : d(64); }
+
+        /** The title, wrapped into lines that fit (room left for the X when there's no tile). */
+        private float layoutTitle(int w) {
+            titleLines.clear();
+            if (title.isEmpty()) return 0;
+            FontMetrics fm = getFontMetrics(cTitleFont());
+            int room = w - 2 * pad() - (closeX != null && icon == Icon.NONE ? Math.round(d(60)) : 0);
+            StringBuilder cur = new StringBuilder();
+            for (String word : title.trim().split("\\s+")) {
+                String next = cur.length() == 0 ? word : cur + " " + word;
+                if (fm.stringWidth(next) > room && cur.length() > 0) {
+                    titleLines.add(cur.toString());
+                    cur = new StringBuilder(word);
+                } else {
+                    cur = new StringBuilder(next);
+                }
+            }
+            titleLines.add(cur.toString());
+            return titleLines.size() * cTitleLineH();
+        }
+
+        private float topPad() { return d(icon == Icon.NONE ? 34 : 38); }
+
+        private float buttonsH() { return d(58); }      // the button and its ledge
+
+        int compactHeight(int w, int roomH) {
+            setSize(w, roomH);
+            float y = topPad();
+            if (icon != Icon.NONE) y += tileSize() + d(20);
+            y += layoutTitle(w);
+            text.layoutFor(w - 2 * pad(), d(16));
+            if (text.hasText()) y += d(10) + text.contentHeight();
+            if (extra != null) y += d(22) + extra.getPreferredSize().height;
+            y += d(28) + buttonsH() + d(30);
+            return Math.min(roomH, (int) Math.ceil(y) + 2);      // (a hair spare: the message never scrolls by rounding)
+        }
+
+        private void compactLayout() {
+            int w = getWidth(), h = getHeight(), pad = pad();
+            if (closeX != null) {
+                int dd = Math.round(d(38)), m = Math.round(d(14));
+                closeX.setBounds(w - m - dd, m, dd, dd);
+            }
+            int n = buttons.size();
+            float gap = d(12);
+            float bw = (w - 2 * pad - gap * (n - 1)) / Math.max(1, n);
+            int by = Math.round(h - d(30) - buttonsH());
+            float x = pad;
+            for (PopButton b : buttons) {
+                b.setFont(semi(d(16)));
+                b.setBounds(Math.round(x), by, Math.round(bw), Math.round(buttonsH()));
+                x += bw + gap;
+            }
+            float y = topPad();
+            if (icon != Icon.NONE) y += tileSize() + d(20);
+            y += layoutTitle(w);
+            int textW = w - 2 * pad;
+            text.layoutFor(textW, d(16));
+            float textH = text.hasText() ? text.contentHeight() : 0;
+            Dimension ep = extra == null ? new Dimension(0, 0) : extra.getPreferredSize();
+            float extraBlock = extra == null ? 0 : d(22) + ep.height;
+            float room = by - d(28) - (y + (text.hasText() ? d(10) : 0));
+            float textBox = Math.max(0, Math.min(textH, room - extraBlock));
+            if (text.hasText()) y += d(10);
+            scroll.setBounds(pad, Math.round(y), textW, Math.round(textBox));
+            text.setPreferredSize(new Dimension(textW, Math.round(textH)));
+            scroll.setVisible(text.hasText());
+            y += textBox;
+            if (extra != null) {
+                int ew = Math.min(w - 2 * pad, ep.width);
+                int eh = Math.max(0, Math.min(ep.height, Math.round(by - d(28) - y - d(22))));
+                extra.setBounds((w - ew) / 2, Math.round(y + d(22)), ew, eh);
+                extra.invalidate();
+                extra.validate();
+            }
+        }
+
+        private void compactPaint(Graphics2D g) {
+            int w = getWidth(), h = getHeight();
+            float arc = d(52);
+            Color cardColor = light ? PL_CARD : P_CARD;
+            if (isOpaque()) {
+                g.setColor(cardColor);
+                g.fillRect(0, 0, w, h);
+            }
+            g.setColor(cardColor);
+            g.fill(new RoundRectangle2D.Float(0, 0, w, h, arc, arc));
+            g.setColor(light ? PL_EDGE : new Color(255, 255, 255, 14));
+            g.setStroke(new BasicStroke(Math.max(1f, d(1))));
+            g.draw(new RoundRectangle2D.Float(0.5f, 0.5f, w - 1, h - 1, arc, arc));
+            float mid = w / 2f, y = topPad();
+            float ms = introMs();
+            if (icon != Icon.NONE) {
+                float ts = tileSize(), ta = ts * 0.6f;
+                Color acc = accentFor(tone);
+                float p = clamp01(ms / 360f);
+                if (p > 0f) {
+                    Graphics2D gt = (Graphics2D) g.create();
+                    float sc = 0.55f + 0.45f * backOut2(p, 2.2f);
+                    float drop = (1f - outCubic(p)) * -d(26);
+                    // once landed: a wobble -- or, for something risky (red), a small shake
+                    float t = ms - 320f;
+                    float settle = t > 0 ? (float) Math.exp(-t / 150f) : 0f;
+                    float wob = t > 0 && tone != Tone.DANGER ? (float) Math.sin(t / 55f) * settle * 9f : 0f;
+                    float shake = t > 0 && tone == Tone.DANGER ? (float) Math.sin(t / 28f) * settle * d(5) : 0f;
+                    gt.translate(mid + shake, y + ts / 2f + drop);
+                    gt.rotate(Math.toRadians(wob));
+                    gt.scale(sc, sc);
+                    gt.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER, clamp01(p * 2f)));
+                    gt.setColor(ledgeFor(acc));
+                    gt.fill(new RoundRectangle2D.Float(-ts / 2, -ts / 2 + d(4), ts, ts, ta, ta));
+                    gt.setColor(acc);
+                    gt.fill(new RoundRectangle2D.Float(-ts / 2, -ts / 2, ts, ts, ta, ta));
+                    float id = ts * 0.9f;
+                    drawIcon(gt, icon, 0, 0, id, id / 150f, inkOn(acc));
+                    gt.dispose();
+                }
+                y += ts + d(20);
+            }
+            if (!titleLines.isEmpty()) {
+                g.setFont(cTitleFont());
+                g.setColor(light ? PL_TITLE : Color.WHITE);
+                FontMetrics fm = g.getFontMetrics();
+                float lh = cTitleLineH();
+                float base = y + fm.getAscent() * 0.92f;
+                for (String l : titleLines) {
+                    g.drawString(l, mid - fm.stringWidth(l) / 2f, base);
+                    base += lh;
+                }
+            }
         }
     }
 
@@ -1231,7 +1702,7 @@ final class BigPopup {
             Graphics2D g = (Graphics2D) g0.create();
             g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
             g.setFont(font);
-            g.setColor(light ? L_TEXT : TEXT);
+            g.setColor(light ? PL_TEXT : P_TEXT);
             FontMetrics fm = g.getFontMetrics();
             float y = firstBaseline();
             for (String l : lines) {
@@ -1281,8 +1752,22 @@ final class BigPopup {
             repaint();
         }
 
-        void setLabel(String text) { label = text == null ? "" : text.toUpperCase(); repaint(); }
-        void setFill(Color c) { fill = c; repaint(); }
+        void setLabel(String text) { label = sentence(text); repaint(); }
+
+        // a light sweeping across after a click
+        private long shineStart;
+        private javax.swing.Timer shineTimer;
+
+        void shine() {
+            shineStart = System.nanoTime();
+            if (shineTimer != null) shineTimer.stop();
+            shineTimer = new javax.swing.Timer(15, e -> {
+                repaint();
+                if ((System.nanoTime() - shineStart) / 1e6f > 400f) ((javax.swing.Timer) e.getSource()).stop();
+            });
+            shineTimer.start();
+        }
+        void setFill(Color c) { fill = c != null && c.equals(Tone.PRIMARY.color) ? PURPLE : c; repaint(); }
 
         @Override public void setEnabled(boolean on) {
             super.setEnabled(on);
@@ -1291,8 +1776,8 @@ final class BigPopup {
         }
 
         PopButton(String label, Color fill, Runnable action) {
-            this.label = label == null ? "" : label.toUpperCase();
-            this.fill = fill;
+            this.label = sentence(label);
+            this.fill = fill != null && fill.equals(Tone.PRIMARY.color) ? PURPLE : fill;
             setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
             addMouseListener(new MouseAdapter() {
                 @Override public void mouseEntered(MouseEvent e) { if (!locked) setHover(true); }
@@ -1313,47 +1798,49 @@ final class BigPopup {
             g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
             g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
             int w = getWidth(), h = getHeight();
-            float arc = h * 0.23f;
-            float inset = down && isEnabled() ? h * 0.025f : 0f;
-            if (!isEnabled()) {
-                hover = false;
-                hoverT = 0f;
-                g.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER, 0.55f));
-            }
-            RoundRectangle2D r = new RoundRectangle2D.Float(inset, inset, w - 2 * inset, h - 2 * inset, arc, arc);
-            if (fill != null) {
-                float e = hoverT * hoverT * (3 - 2 * hoverT);           // smoothstep
-                Color top = lighten(fill, 0.10f + 0.10f * e), bottom = darken(fill, 0.08f - 0.06f * e);
-                g.setPaint(new GradientPaint(0, 0, top, 0, h, bottom));
-                g.fill(r);
-            } else {
-                float e = hoverT * hoverT * (3 - 2 * hoverT);
-                if (light) g.setColor(mix(new Color(240, 235, 225), new Color(229, 222, 208), e));
-                else g.setColor(mix(new Color(50, 48, 58), new Color(60, 58, 70), e));
-                g.fill(r);
-                g.setColor(light ? new Color(222, 212, 194) : new Color(66, 63, 76));
-                g.setStroke(new BasicStroke(Math.max(1f, h / 56f)));
-                g.draw(new RoundRectangle2D.Float(inset + 1, inset + 1, w - 2 * inset - 2, h - 2 * inset - 2, arc, arc));
+            // a chunky button on a ledge: lifts a touch on hover, squashes down when pressed
+            float ledge = Math.max(2f, h * 0.07f), top = Math.max(1f, h * 0.03f);
+            float e = hoverT * hoverT * (3 - 2 * hoverT);
+            boolean live = isEnabled() && !locked;
+            float press = down && live ? ledge : 0f, lift = live ? e * top : 0f;
+            float bh = h - top - ledge, by = top + press - lift;
+            float arc = bh * 0.56f;
+            if (!isEnabled()) g.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER, 0.5f));
+            Color f = fill != null ? fill : light ? PL_BTN : P_BTN;
+            Color l = fill != null ? ledgeFor(fill) : light ? PL_BTN_LEDGE : P_BTN_LEDGE;
+            g.setColor(l);
+            g.fill(new RoundRectangle2D.Float(0, top + ledge, w, bh, arc, arc));
+            g.setColor(fill == null && light ? mix(f, PL_BTN_LEDGE, 0.45f * e) : mix(f, Color.WHITE, 0.08f * e));
+            RoundRectangle2D bodyShape = new RoundRectangle2D.Float(0, by, w, bh, arc, arc);
+            g.fill(bodyShape);
+            float sp = shineStart == 0 ? 1f : Math.min(1f, (System.nanoTime() - shineStart) / 1e6f / 380f);
+            if (sp < 1f) {
+                Graphics2D gs = (Graphics2D) g.create();
+                gs.clip(bodyShape);
+                float sw = Math.max(h, w * 0.28f), x = -sw + (w + 2 * sw) * sp;
+                gs.setPaint(new GradientPaint(x - sw / 2f, 0, new Color(255, 255, 255, 0), x, 0, new Color(255, 255, 255, 90), true));
+                gs.fill(new Rectangle2D.Float(x - sw / 2f, by, sw, bh));
+                gs.dispose();
             }
             // a longer label gets a smaller font to fit, rather than being cut off
-            Font f = getFont();
-            FontMetrics fm = g.getFontMetrics(f);
+            Font font = getFont();
+            FontMetrics fm = g.getFontMetrics(font);
             float room = w * 0.86f;
             if (fm.stringWidth(label) > room) {
-                f = f.deriveFont(Math.max(f.getSize2D() * 0.55f, f.getSize2D() * room / fm.stringWidth(label)));
-                fm = g.getFontMetrics(f);
+                font = font.deriveFont(Math.max(font.getSize2D() * 0.6f, font.getSize2D() * room / fm.stringWidth(label)));
+                fm = g.getFontMetrics(font);
             }
-            g.setFont(f);
-            g.setColor(fill != null ? Color.WHITE : light ? new Color(60, 48, 34) : new Color(214, 210, 226));
+            g.setFont(font);
+            g.setColor(fill != null ? inkOn(fill) : light ? PL_BTN_INK : P_BTN_INK);
             String t = label;
             while (t.length() > 1 && fm.stringWidth(t) > w * 0.94f) t = t.substring(0, t.length() - 1);
-            g.drawString(t, (w - fm.stringWidth(t)) / 2f, h / 2f + (fm.getAscent() - fm.getDescent()) / 2f);
+            g.drawString(t, (w - fm.stringWidth(t)) / 2f, by + bh / 2f + (fm.getAscent() - fm.getDescent()) / 2f);
             if (paid) {
                 // a small deep-purple PAID tag in the top-right corner
                 Font tf = getFont().deriveFont(getFont().getSize2D() * 0.42f);
                 g.setFont(tf);
                 FontMetrics tm = g.getFontMetrics();
-                String tag = "PAID";
+                String tag = "FULL";
                 float th = h * 0.30f, tw = tm.stringWidth(tag) + th * 0.9f;
                 float tx = w - tw - h * 0.10f, ty = h * 0.10f;
                 g.setColor(new Color(74, 38, 140));
@@ -1383,8 +1870,12 @@ final class BigPopup {
     // ── badge pictures ──────────────────────────────────────────────────────
 
     private static void drawIcon(Graphics2D g0, Icon icon, float cx, float cy, float d, float u) {
+        drawIcon(g0, icon, cx, cy, d, u, Color.WHITE);
+    }
+
+    private static void drawIcon(Graphics2D g0, Icon icon, float cx, float cy, float d, float u, Color ink) {
         Graphics2D g = (Graphics2D) g0.create();
-        g.setColor(Color.WHITE);
+        g.setColor(ink);
         float sw = 10 * u;
         g.setStroke(new BasicStroke(sw, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
         float r = d * 0.24f;
@@ -1539,6 +2030,21 @@ final class BigPopup {
          * own size where it was put, and the game behind it keeps working (clicks, keys).
          */
         boolean floating;
+        /**
+         * Its own outline is the card's: no frame round it, its corners are the card's corners
+         * (a banner across its top runs right to the edges). Still centred, and Esc still closes it.
+         */
+        boolean fullBleed;
+        /** Everything behind it goes softly blurred while it's open (the account panels). */
+        boolean blurBehind;
+        /** Opens by fading in while rising a little (the account panel), the blur coming in with it. */
+        boolean riseIn;
+        /** The top this many px is see-through (something pokes up out of the card): no shadow there. */
+        int shadowTop;
+        /** There at once (it runs its own little opening, like the promotion column). */
+        boolean instantOpen;
+        /** No soft shadow under it. */
+        boolean noShadow;
 
         InDialog(Window owner, String title, Dialog.ModalityType modality) {
             super(realOwner(owner), title, modality);
@@ -1565,7 +2071,17 @@ final class BigPopup {
                 return;
             }
             if (inWin != null) return;
-            JFrame f = SwingUtilities.isEventDispatchThread() ? appFrame() : null;
+            if (!SwingUtilities.isEventDispatchThread()) {
+                // shown from a background thread: show it from the UI thread instead, so it's
+                // drawn inside the window (never a separate real window)
+                if (getModalityType() == Dialog.ModalityType.MODELESS) {
+                    SwingUtilities.invokeLater(() -> setVisible(true));
+                } else {
+                    try { SwingUtilities.invokeAndWait(() -> setVisible(true)); } catch (Exception ignored) { }
+                }
+                return;
+            }
+            JFrame f = appFrame();
             if (f == null) {
                 super.setVisible(true);
                 return;
@@ -1637,11 +2153,415 @@ final class BigPopup {
     }
 
     /**
+     * A softly blurred picture of the whole window behind a popup. Taken once when the popup
+     * opens (small, blurred, then stretched back up: cheap and smooth), it fades in after the
+     * popup has opened and fades away after it's gone.
+     */
+    static final class Blur extends JComponent {
+        private static final int SHRINK = 4, RADIUS = 3, PASSES = 3;
+        private volatile java.awt.image.BufferedImage picture;
+        private float alpha;
+        private Timer timer;
+
+        /** Where the popup's card is (it covers that part, so fading doesn't redraw it every frame). */
+        java.util.function.Supplier<Rectangle> covered;
+
+        Blur(JLayeredPane layers) {
+            setOpaque(false);
+            setBounds(0, 0, layers.getWidth(), layers.getHeight());
+            // one still picture of the screen (no panels), blurred once; the menu's turning
+            // picture stops under it and carries on from the same spot when it's gone
+            MenuBackdrop.hold(true);
+            sharp = sharpShot(layers);
+            uiSharp = null;
+            // the blurring itself happens off to the side (it's pure picture work), so the
+            // popup starts moving at once; the blur fades in as soon as it's ready
+            java.awt.image.BufferedImage from = sharp, uiFrom = null;
+            int fw = Math.max(1, layers.getWidth()), fh = Math.max(1, layers.getHeight());
+            GraphicsConfiguration gc = layers.getGraphicsConfiguration();
+            Thread t = new Thread(() -> {
+                java.awt.image.BufferedImage done = fullSize(take(from), fw, fh, gc);
+                java.awt.image.BufferedImage uiDone = uiFrom == null ? null : blurSeeThrough(uiFrom, fw, fh, gc);
+                SwingUtilities.invokeLater(() -> {
+                    if (sharp == null) return;                // already gone
+                    picture = done;
+                    uiBlur = uiDone;
+                    repaint();
+                });
+            }, "popup-blur");
+            t.setDaemon(true);
+            t.start();
+            this.layers = layers;
+            layers.addComponentListener(follow);
+        }
+
+        private final JLayeredPane layers;
+        private final ComponentAdapter follow = new ComponentAdapter() {
+            @Override public void componentResized(ComponentEvent e) {
+                setBounds(0, 0, layers.getWidth(), layers.getHeight());
+            }
+        };
+
+        /** Fades in (true) or out and away (false). */
+        void fade(boolean in) {
+            if (timer != null) timer.stop();
+            float from = alpha, to = in ? 1f : 0f;
+            int ms = in ? 300 : 220;
+            long start = System.nanoTime();
+            timer = new Timer(15, null);
+            timer.setCoalesce(true);
+            timer.addActionListener(e -> {
+                float t = Math.min(1f, (System.nanoTime() - start) / 1e6f / ms);
+                float k = in ? 1f - (1f - t) * (1f - t) * (1f - t) : t * t;     // eases in softly, leaves gently
+                alpha = from + (to - from) * k;
+                repaintAround();
+                if (t >= 1f) {
+                    timer.stop();
+                    repaint();
+                    if (!in) {
+                        release();
+                        layers.removeComponentListener(follow);
+                        Container p = getParent();
+                        if (p != null) {
+                            p.remove(this);
+                            p.repaint();
+                        }
+                        picture = null;
+                    }
+                }
+            });
+            timer.start();
+        }
+
+        /** Redraws all of it but the card in the middle (the card covers that). */
+        private void repaintAround() {
+            Rectangle c = covered == null ? null : covered.get();
+            if (c == null || c.isEmpty()) { repaint(); return; }
+            int w = getWidth(), h = getHeight();
+            c = c.intersection(new Rectangle(0, 0, w, h));
+            c.grow(-Math.min(c.width / 4, 40), -Math.min(c.height / 4, 40));     // (its round corners and edge show a little)
+            repaint(0, 0, w, Math.max(0, c.y));
+            repaint(0, c.y + c.height, w, Math.max(0, h - c.y - c.height));
+            repaint(0, c.y, Math.max(0, c.x), c.height);
+            repaint(c.x + c.width, c.y, Math.max(0, w - c.x - c.width), c.height);
+        }
+
+        /** The small blurred picture stretched to the window's size once, so each frame is a plain copy. */
+        private static java.awt.image.BufferedImage fullSize(java.awt.image.BufferedImage small, int w, int h,
+                                                             GraphicsConfiguration gc) {
+            java.awt.image.BufferedImage big = gc != null ? gc.createCompatibleImage(w, h, Transparency.OPAQUE)
+                    : new java.awt.image.BufferedImage(w, h, java.awt.image.BufferedImage.TYPE_INT_RGB);
+            Graphics2D g = big.createGraphics();
+            g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+            g.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY);
+            g.drawImage(small, 0, 0, w, h, null);
+            g.dispose();
+            return big;
+        }
+
+        float alpha() { return alpha; }
+
+        /** Set from the popup's own frames (so the two move together). */
+        void setAlpha(float a) {
+            if (timer != null) timer.stop();
+            a = Math.max(0f, Math.min(1f, a));
+            if (a == alpha) return;
+            alpha = a;
+            repaintAround();
+        }
+
+        private boolean released;
+
+        /** The menu's picture may turn again. */
+        private void release() {
+            if (released) return;
+            released = true;
+            MenuBackdrop.hold(false);
+        }
+
+        /** Taken away at once. */
+        void gone() {
+            if (timer != null) timer.stop();
+            release();
+            layers.removeComponentListener(follow);
+            Container p = getParent();
+            if (p != null) {
+                Rectangle r = getBounds();
+                p.remove(this);
+                p.repaint(r.x, r.y, r.width, r.height);
+            }
+            picture = null;
+            sharp = null;
+            uiBlur = null;
+            uiSharp = null;
+        }
+
+        /** While the popup's frames are drawing it: just the strength, no redrawing of its own. */
+        void setAlphaQuiet(float a) {
+            if (timer != null) timer.stop();
+            alpha = Math.max(0f, Math.min(1f, a));
+        }
+
+        /** Its part {@code area} (layer coordinates), drawn at its present strength at (0, 0). */
+        void paintPart(Graphics2D g, Rectangle area) {
+            if ((picture == null && !live()) || alpha <= 0.001f) return;
+            Graphics2D c = (Graphics2D) g.create();
+            if (alpha < 1f) c.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER, alpha));
+            c.translate(-area.x, -area.y);
+            paintBlur(c);
+            c.dispose();
+        }
+
+        /** The menu's own buttons and text, blurred, see-through where the picture shows (or null). */
+        private volatile java.awt.image.BufferedImage uiBlur;
+        /** The same, sharp (as the menu is now), for the frames while it blurs in or out. */
+        private java.awt.image.BufferedImage uiSharp;
+
+        /** Over the menu's turning picture (it stays live underneath). */
+        boolean live() { return uiSharp != null; }
+
+        /**
+         * A whole frame while the popup opens or closes: the turning picture at the blur
+         * reached so far, and the menu's own things going from sharp to blurred with it.
+         */
+        void paintLiveFrame(Graphics2D g) {
+            float a = alpha;
+            MenuBackdrop.paintAt(this, g, a);
+            java.awt.image.BufferedImage ub = uiBlur;
+            if (ub == null || ub.getWidth() != getWidth()) {
+                g.drawImage(uiSharp, 0, 0, null);
+                return;
+            }
+            Graphics2D c = (Graphics2D) g.create();
+            if (a < 1f) {
+                c.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER, 1f - a));
+                c.drawImage(uiSharp, 0, 0, null);
+            }
+            if (a > 0f) {
+                c.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER, a));
+                c.drawImage(ub, 0, 0, null);
+            }
+            c.dispose();
+        }
+
+        /** The blur itself: live over the turning picture, or the still blurred copy. */
+        private void paintBlur(Graphics2D g) {
+            if (live()) {
+                java.awt.image.BufferedImage ui = uiBlur != null && uiBlur.getWidth() == getWidth() ? uiBlur : uiSharp;
+                MenuBackdrop.paintBlurred(this, g);          // the picture, blurred, still turning
+                g.drawImage(ui, 0, 0, null);
+                return;
+            }
+            if (picture == null) return;
+            if (picture.getWidth() == getWidth() && picture.getHeight() == getHeight()) {
+                g.drawImage(picture, 0, 0, null);
+            } else {                                     // (the window was resized meanwhile)
+                g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+                g.drawImage(picture, 0, 0, getWidth(), getHeight(), null);
+            }
+        }
+
+        /** Everything in the window drawn see-through where the menu picture would be. */
+        private static java.awt.image.BufferedImage uiShot(JLayeredPane layers) {
+            int w = Math.max(1, layers.getWidth()), h = Math.max(1, layers.getHeight());
+            java.awt.image.BufferedImage img = new java.awt.image.BufferedImage(w, h, java.awt.image.BufferedImage.TYPE_INT_ARGB_PRE);
+            Graphics2D g = img.createGraphics();
+            Component[] kids = layers.getComponents();
+            for (int i = kids.length - 1; i >= 0; i--) {
+                Component c = kids[i];
+                if (!c.isVisible() || c.getWidth() <= 0 || c.getHeight() <= 0) continue;
+                Graphics2D cg = (Graphics2D) g.create(c.getX(), c.getY(), c.getWidth(), c.getHeight());
+                try {
+                    c.printAll(cg);
+                } finally {
+                    cg.dispose();
+                }
+            }
+            g.dispose();
+            return img;
+        }
+
+        /** A see-through picture made small, blurred (its see-through-ness too) and full size again. */
+        private static java.awt.image.BufferedImage blurSeeThrough(java.awt.image.BufferedImage src, int fw, int fh,
+                                                                    GraphicsConfiguration gc) {
+            int w = Math.max(1, src.getWidth() / SHRINK), h = Math.max(1, src.getHeight() / SHRINK);
+            java.awt.image.BufferedImage small = new java.awt.image.BufferedImage(w, h, java.awt.image.BufferedImage.TYPE_INT_ARGB_PRE);
+            Graphics2D g = small.createGraphics();
+            g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+            g.drawImage(src, 0, 0, w, h, null);
+            g.dispose();
+            int[] px = ((java.awt.image.DataBufferInt) small.getRaster().getDataBuffer()).getData();
+            int[] tmp = new int[px.length];
+            for (int p = 0; p < PASSES; p++) {
+                boxBlur4(px, tmp, w, h, true);
+                boxBlur4(tmp, px, w, h, false);
+            }
+            java.awt.image.BufferedImage big = gc != null ? gc.createCompatibleImage(fw, fh, Transparency.TRANSLUCENT)
+                    : new java.awt.image.BufferedImage(fw, fh, java.awt.image.BufferedImage.TYPE_INT_ARGB_PRE);
+            Graphics2D b = big.createGraphics();
+            b.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+            b.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY);
+            b.drawImage(small, 0, 0, fw, fh, null);
+            b.dispose();
+            return big;
+        }
+
+        /** The box blur, with the see-through part blurred too (premultiplied pixels). */
+        private static void boxBlur4(int[] in, int[] out, int w, int h, boolean across) {
+            int n = across ? w : h, lines = across ? h : w, span = RADIUS * 2 + 1;
+            for (int l = 0; l < lines; l++) {
+                int a = 0, r = 0, gr = 0, b = 0;
+                for (int i = -RADIUS; i <= RADIUS; i++) {
+                    int c = in[idx(Math.max(0, Math.min(n - 1, i)), l, w, across)];
+                    a += c >>> 24; r += (c >> 16) & 255; gr += (c >> 8) & 255; b += c & 255;
+                }
+                for (int i = 0; i < n; i++) {
+                    out[idx(i, l, w, across)] = ((a / span) << 24) | ((r / span) << 16) | ((gr / span) << 8) | (b / span);
+                    int add = in[idx(Math.min(n - 1, i + RADIUS + 1), l, w, across)];
+                    int sub = in[idx(Math.max(0, i - RADIUS), l, w, across)];
+                    a += (add >>> 24) - (sub >>> 24);
+                    r += ((add >> 16) & 255) - ((sub >> 16) & 255);
+                    gr += ((add >> 8) & 255) - ((sub >> 8) & 255);
+                    b += (add & 255) - (sub & 255);
+                }
+            }
+        }
+
+        @Override public boolean contains(int x, int y) { return false; }    // never takes the mouse
+
+        @Override protected void paintComponent(Graphics g0) {
+            if ((picture == null && !live()) || alpha <= 0.001f) return;
+            Graphics2D g = (Graphics2D) g0.create();
+            if (alpha < 1f) g.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER, alpha));
+            paintBlur(g);
+            g.dispose();
+        }
+
+        /**
+         * The window as it is, sharp and full size (taken once): what the popup's opening and
+         * closing frames are drawn over, with the blur faded in on top in step with the card.
+         */
+        java.awt.image.BufferedImage sharp;
+
+        private static java.awt.image.BufferedImage sharpShot(JLayeredPane layers) {
+            int w = Math.max(1, layers.getWidth()), h = Math.max(1, layers.getHeight());
+            GraphicsConfiguration gc = layers.getGraphicsConfiguration();
+            java.awt.image.BufferedImage img = gc != null ? gc.createCompatibleImage(w, h, Transparency.OPAQUE)
+                    : new java.awt.image.BufferedImage(w, h, java.awt.image.BufferedImage.TYPE_INT_RGB);
+            Graphics2D g = img.createGraphics();
+            Component[] kids = layers.getComponents();
+            for (int i = kids.length - 1; i >= 0; i--) {          // bottom layer first
+                Component c = kids[i];
+                if (!c.isVisible() || c.getWidth() <= 0 || c.getHeight() <= 0) continue;
+                if (c instanceof InWindow || c instanceof Blur) continue;     // the screen only, no panels
+                Graphics2D cg = (Graphics2D) g.create(c.getX(), c.getY(), c.getWidth(), c.getHeight());
+                try {
+                    c.printAll(cg);
+                } catch (RuntimeException ex) {
+                    System.err.println("Popup blur: " + ex);
+                } finally {
+                    cg.dispose();
+                }
+            }
+            g.dispose();
+            return img;
+        }
+
+        /** The sharp picture made small and blurred. */
+        private static java.awt.image.BufferedImage take(java.awt.image.BufferedImage sharp) {
+            int w = Math.max(1, sharp.getWidth() / SHRINK), h = Math.max(1, sharp.getHeight() / SHRINK);
+            java.awt.image.BufferedImage img = new java.awt.image.BufferedImage(w, h, java.awt.image.BufferedImage.TYPE_INT_RGB);
+            Graphics2D g = img.createGraphics();
+            g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+            g.drawImage(sharp, 0, 0, w, h, null);
+            g.dispose();
+            int[] px = img.getRGB(0, 0, w, h, null, 0, w);
+            int[] tmp = new int[px.length];
+            for (int p = 0; p < PASSES; p++) {      // three box blurs: close to a gaussian
+                boxBlur(px, tmp, w, h, true);
+                boxBlur(tmp, px, w, h, false);
+            }
+            img.setRGB(0, 0, w, h, px, 0, w);
+            return img;
+        }
+
+        private static void boxBlur(int[] in, int[] out, int w, int h, boolean across) {
+            int n = across ? w : h, lines = across ? h : w, span = RADIUS * 2 + 1;
+            for (int l = 0; l < lines; l++) {
+                int r = 0, gr = 0, b = 0;
+                for (int i = -RADIUS; i <= RADIUS; i++) {
+                    int c = in[idx(Math.max(0, Math.min(n - 1, i)), l, w, across)];
+                    r += (c >> 16) & 255; gr += (c >> 8) & 255; b += c & 255;
+                }
+                for (int i = 0; i < n; i++) {
+                    out[idx(i, l, w, across)] = 0xFF000000 | ((r / span) << 16) | ((gr / span) << 8) | (b / span);
+                    int add = in[idx(Math.min(n - 1, i + RADIUS + 1), l, w, across)];
+                    int sub = in[idx(Math.max(0, i - RADIUS), l, w, across)];
+                    r += ((add >> 16) & 255) - ((sub >> 16) & 255);
+                    gr += ((add >> 8) & 255) - ((sub >> 8) & 255);
+                    b += (add & 255) - (sub & 255);
+                }
+            }
+        }
+
+        private static int idx(int i, int line, int w, boolean across) {
+            return across ? line * w + i : i * w + line;
+        }
+    }
+
+    /**
+     * Draws something cut to a shape with smooth (anti-aliased) edges. A plain clip cuts on
+     * whole pixels, which leaves stair-step corners; this draws into a picture first and
+     * fades the pixels on the edge instead. Keeps its picture between paints.
+     */
+    static final class SoftClip {
+        private java.awt.image.BufferedImage buf;
+
+        void paint(Graphics2D g, Shape shape, java.util.function.Consumer<Graphics2D> painter) {
+            Rectangle b = shape.getBounds();
+            Rectangle dirty = g.getClipBounds();
+            if (dirty != null) b = b.intersection(dirty);
+            if (b.isEmpty()) return;
+            java.awt.geom.AffineTransform t = g.getTransform();
+            double sx = Math.max(0.01, Math.abs(t.getScaleX())), sy = Math.max(0.01, Math.abs(t.getScaleY()));
+            int w = (int) Math.ceil(b.width * sx) + 1, h = (int) Math.ceil(b.height * sy) + 1;
+            if (buf == null || buf.getWidth() < w || buf.getHeight() < h) {
+                buf = new java.awt.image.BufferedImage(Math.max(w, buf == null ? 0 : buf.getWidth()),
+                        Math.max(h, buf == null ? 0 : buf.getHeight()), java.awt.image.BufferedImage.TYPE_INT_ARGB_PRE);
+            }
+            Graphics2D bg = buf.createGraphics();
+            bg.setComposite(AlphaComposite.Clear);
+            bg.fillRect(0, 0, w, h);
+            bg.setComposite(AlphaComposite.SrcOver);
+            bg.scale(sx, sy);
+            bg.translate(-b.x, -b.y);
+            bg.setClip(b);
+            painter.accept(bg);
+            // fade out everything outside the shape, edge pixels by how much they're outside
+            java.awt.geom.Area outside = new java.awt.geom.Area(new Rectangle(b.x - 2, b.y - 2, b.width + 4, b.height + 4));
+            outside.subtract(new java.awt.geom.Area(shape));
+            bg.setClip(null);
+            bg.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            bg.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE);
+            bg.setComposite(AlphaComposite.DstOut);
+            bg.setColor(Color.BLACK);
+            bg.fill(outside);
+            bg.dispose();
+            Graphics2D out = (Graphics2D) g.create();
+            out.translate(b.x, b.y);
+            out.scale(1 / sx, 1 / sy);
+            out.drawImage(buf, 0, 0, w, h, 0, 0, w, h, null);
+            out.dispose();
+        }
+    }
+
+    /**
      * The 16:9 card a dialog's insides sit on. The card is the dialog's own colour (picked up
      * from its edges), so its insides sit on it seamlessly; the dialog's own outline and
      * corners are left off -- the card has those.
      */
     private static final class Host extends JComponent {
+        private final SoftClip soft = new SoftClip();
         final InDialog dialog;
         final JRootPane root;
         private final Color bg, edge;
@@ -1685,7 +2605,7 @@ final class BigPopup {
             Rectangle screen = frame.getGraphicsConfiguration() != null
                     ? frame.getGraphicsConfiguration().getBounds() : new Rectangle(0, 0, layers.getWidth(), layers.getHeight());
             Rectangle v = visible();
-            if (dialog.inPlace) return new Dimension(v.width, v.height);
+            if (dialog.inPlace || dialog.fullBleed) return new Dimension(v.width, v.height);
             // the card hugs the panel (it has its own margins): no big empty frame round it
             int pad = 6;
             int w = Math.min(v.width + pad * 2, Math.round(layers.getWidth() * 0.98f));
@@ -1704,7 +2624,7 @@ final class BigPopup {
         /** Where the dialog's insides show: inside its outline, corners rounded. */
         private Shape clip() {
             Rectangle v = visible();
-            if (dialog.inPlace) {                 // all of it, cut to its own shape
+            if (dialog.inPlace || dialog.fullBleed) {     // all of it, cut to its own shape
                 float a = shapeArc();
                 return new RoundRectangle2D.Float(root.getX() + v.x, root.getY() + v.y, v.width, v.height, a, a);
             }
@@ -1721,6 +2641,10 @@ final class BigPopup {
             Graphics2D g = (Graphics2D) g0.create();
             g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
             g.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE);
+            if (dialog.fullBleed) {          // its page draws its own background, round corners and all
+                g.dispose();                 // (a second one under it would show as a pale rim)
+                return;
+            }
             if (dialog.inPlace) {
                 // its own size: just its background, in its own shape (a window used to give it
                 // that; drawn in the game window it would otherwise be see-through)
@@ -1742,8 +2666,18 @@ final class BigPopup {
         protected void paintChildren(Graphics g0) {
             Graphics2D g = (Graphics2D) g0.create();
             g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-            g.clip(clip());
-            super.paintChildren(g);
+            if (dialog.fullBleed) {
+                // what's inside draws its own smooth rounded corners (a cut here would leave
+                // pixel steps); just keep it within its own box
+                g.clip(clip().getBounds());
+                super.paintChildren(g);
+            } else if (dialog.inPlace) {
+                g.clip(clip());
+                super.paintChildren(g);
+            } else {
+                g.clip(clip());
+                super.paintChildren(g);
+            }
             g.dispose();
         }
 

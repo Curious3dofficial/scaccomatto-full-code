@@ -7,6 +7,8 @@ import java.awt.image.BufferedImage;
  * and, where the screen shows them, a title and Elo. Used by the Analysis board and by
  * offline games (vs a friend or a bot); each passes its own {@link Store}, so they keep
  * separate names and pictures.
+ * (The full version's own copy, in the redesigned panels' look ({@link PopKit}); the free
+ * version keeps the one in shared/.)
  */
 final class PlayerEditor {
     private PlayerEditor() { }
@@ -22,106 +24,107 @@ final class PlayerEditor {
         void save(boolean white, String name, BufferedImage avatar, ChessTitle title, Integer elo);
     }
 
-    /** How much the editor is scaled up (set as it opens). */
-    private static float K = 1f;
-    private static int z(int v) { return Math.round(v * K); }
-    private static float zf(float v) { return v * K; }
-    /** Widths can grow more than heights: the popup is wide (16:9). */
-    private static float KW = 1f;
-    private static int zw(int v) { return Math.round(v * KW); }
+    private static int u(float v) { return PopKit.u(v); }
 
-    /** How much wider it can be: most of the popup's width. */
-    private static float fitWidth(Window owner, int baseW) {
-        Rectangle scr = owner != null && owner.getGraphicsConfiguration() != null
-                ? owner.getGraphicsConfiguration().getBounds()
-                : new Rectangle(Toolkit.getDefaultToolkit().getScreenSize());
-        return Math.max(1f, Math.min(2.2f, scr.width * 0.635f / baseW));
-    }
-
-    /** Up to 1.5x, but the whole editor still fits in the popup on this screen. */
-    private static float fitScale(Window owner, int baseW, int baseH) {
-        Rectangle scr = owner != null && owner.getGraphicsConfiguration() != null
-                ? owner.getGraphicsConfiguration().getBounds()
-                : new Rectangle(Toolkit.getDefaultToolkit().getScreenSize());
-        float k = Math.min(scr.width * 0.66f / baseW, scr.height * 0.80f / baseH);
-        return Math.max(1f, Math.min(1.5f, k));
-    }
-
-    /**
-     * Opens the editor for one side. {@code anchor} is any component on the screen it
-     * belongs to; the window is centred on that screen over a dimmed backdrop.
-     */
+    /** Opens the editor for one side (blocks until it closes). */
     static void show(Component anchor, Store store, boolean white) {
         Window owner = anchor instanceof Window ? (Window) anchor : SwingUtilities.getWindowAncestor(anchor);
-        final JDialog[] window = new JDialog[1];
-        // everything sized up to fill most of the popup (it used to sit small in the middle
-        // of a big card): as big as the screen allows, up to 1.5x
-        K = fitScale(owner, store.hasTitleAndElo() ? 780 : 760, store.hasTitleAndElo() ? 640 : 470);
-        KW = Math.max(K, fitWidth(owner, store.hasTitleAndElo() ? 780 : 760));
-        Runnable closeWindow = () -> { if (window[0] != null) window[0].dispose(); };
-        final java.awt.image.BufferedImage[] picked = { store.avatar(white) };
-        JPanel card = new JPanel(new BorderLayout(z(0), z(30)));
-        card.setBorder(BorderFactory.createEmptyBorder(z(40), z(44), z(40), z(44)));
-        card.setPreferredSize(new Dimension(zw(780), z(640)));
+        BigPopup.InDialog d = PopKit.dialog(owner, "Edit player");
+        final BufferedImage[] picked = { store.avatar(white) };
 
-        JLabel title = AnalysisTheme.title("EDIT PLAYER", zf(40f));
-        card.add(title, BorderLayout.NORTH);
+        PopKit.Field name = new PopKit.Field(store.name(white), true);
+        JTextField nameField = name.text;
 
-        JTextField nameField = new JTextField(store.name(white));
-        nameField.setFont(AnalysisTheme.medium(zf(22f)));
-        nameField.setForeground(AnalysisTheme.TEXT_DARK);
-        nameField.setCaretColor(AnalysisTheme.GOLD_EDGE);
-        nameField.setSelectionColor(AnalysisTheme.SELECTED_BG);
-        nameField.setSelectedTextColor(Color.WHITE);
-        nameField.setOpaque(false);
-        nameField.setBorder(BorderFactory.createEmptyBorder(z(14), z(16), z(14), z(16)));
-
+        // the picture: click it to change it
+        java.awt.image.BufferedImage[] was = { null };
         JComponent preview = new JComponent() {
             final AnalysisTheme.Fader hv = new AnalysisTheme.Fader(this::repaint, 160f);
+            // pops in first; a new picture fades in over the old one; the pencil wiggles on hover
+            final PopKit.Intro intro = new PopKit.Intro(this, 900);
+            final AcctKit.Tween change = new AcctKit.Tween(this);
+            long hoverAt;
             {
-                setPreferredSize(new Dimension(z(170), z(170)));
+                change.set(1f);
+                putClientProperty("swap", change);
+                setPreferredSize(new Dimension(u(124), u(124)));
                 setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
                 setToolTipText("Change picture");
                 addMouseListener(new java.awt.event.MouseAdapter() {
-                    @Override public void mouseEntered(java.awt.event.MouseEvent e) { hv.set(true); }
+                    @Override public void mouseEntered(java.awt.event.MouseEvent e) {
+                        hv.set(true);
+                        hoverAt = System.nanoTime();
+                        Timer t = new Timer(15, null);
+                        t.addActionListener(ev -> { repaint(); if ((System.nanoTime() - hoverAt) / 1e6f > 600) t.stop(); });
+                        t.start();
+                    }
                     @Override public void mouseExited(java.awt.event.MouseEvent e) { hv.set(false); }
                 });
             }
             @Override protected void paintComponent(Graphics g) {
+                float ip = PopKit.clamp(intro.ms() / 380f);
+                if (ip <= 0f) return;
                 Graphics2D g2 = AnalysisTheme.smooth(g);
                 int sz = Math.min(getWidth(), getHeight()) - 4;
+                float ps = 0.6f + 0.4f * PopKit.back(ip, 2f);
+                g2.translate(getWidth() / 2f, getHeight() / 2f);
+                g2.scale(ps, ps);
+                g2.translate(-getWidth() / 2f, -getHeight() / 2f);
+                g2.setComposite(AlphaComposite.SrcOver.derive(PopKit.clamp(ip * 1.6f)));
+                float cv = change.value();
+                if (cv < 1f) {
+                    // the old picture shrinks away under the new one fading in
+                    Graphics2D go = (Graphics2D) g2.create();
+                    float os = 1f - 0.25f * cv;
+                    go.translate(getWidth() / 2f, getHeight() / 2f);
+                    go.scale(os, os);
+                    go.translate(-getWidth() / 2f, -getHeight() / 2f);
+                    go.setComposite(AlphaComposite.SrcOver.derive(Math.max(0f, 1f - cv)));
+                    AnalysisPlayers.paint(go, 2, 2, sz, white, was[0], nameField.getText());
+                    go.dispose();
+                    g2.setComposite(AlphaComposite.SrcOver.derive(PopKit.clamp(cv)));
+                }
                 AnalysisPlayers.paint(g2, 2, 2, sz, white, picked[0], nameField.getText());
                 float t = hv.value();
                 if (t > 0.01f) {
                     g2.setColor(new Color(0, 0, 0, Math.round(110 * t)));
                     g2.fill(new java.awt.geom.RoundRectangle2D.Float(2, 2, sz, sz, sz * 0.32f, sz * 0.32f));
                     g2.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER, t));
-                    AnalysisPlayers.pencil(g2, 2 + sz / 2f, 2 + sz / 2f, sz * 0.34f, Color.WHITE);
+                    float hm = (System.nanoTime() - hoverAt) / 1e6f;
+                    float wig = hoverAt != 0 && hm < 600 ? (float) (Math.sin(hm / 45f) * Math.exp(-hm / 180f)) * 14f : 0f;
+                    Graphics2D gp = (Graphics2D) g2.create();
+                    gp.rotate(Math.toRadians(wig), 2 + sz / 2f, 2 + sz / 2f);
+                    AnalysisPlayers.pencil(gp, 2 + sz / 2f, 2 + sz / 2f, sz * 0.34f, Color.WHITE);
+                    gp.dispose();
                 }
                 g2.dispose();
             }
+        };
+        Runnable swapPicture = () -> {
+            AcctKit.Tween ch = (AcctKit.Tween) preview.getClientProperty("swap");
+            ch.set(0f);
+            ch.to(1f, 360);
         };
         nameField.getDocument().addDocumentListener(new javax.swing.event.DocumentListener() {
             @Override public void insertUpdate(javax.swing.event.DocumentEvent e) { preview.repaint(); }
             @Override public void removeUpdate(javax.swing.event.DocumentEvent e) { preview.repaint(); }
             @Override public void changedUpdate(javax.swing.event.DocumentEvent e) { }
         });
-
         Runnable choose = () -> {
-            Window fo = BigPopup.realOwner(window[0]);    // the app window while the editor is shown inside it
+            Window fo = BigPopup.realOwner(d);    // the app window while the editor is shown inside it
             java.awt.FileDialog fd = fo instanceof Frame
                     ? new java.awt.FileDialog((Frame) fo, "Choose a picture", java.awt.FileDialog.LOAD)
                     : fo instanceof Dialog ? new java.awt.FileDialog((Dialog) fo, "Choose a picture", java.awt.FileDialog.LOAD)
                     : new java.awt.FileDialog(owner instanceof Frame ? (Frame) owner : null, "Choose a picture", java.awt.FileDialog.LOAD);
             fd.setVisible(true);
             if (fd.getFile() == null) return;
-            java.awt.image.BufferedImage img = Edition.loadAnyImage(new java.io.File(fd.getDirectory(), fd.getFile()));
+            BufferedImage img = Edition.loadAnyImage(new java.io.File(fd.getDirectory(), fd.getFile()));
             if (img != null) {
                 // let them choose the part of the picture to keep (cancel = keep the old one)
-                java.awt.image.BufferedImage cropped = PhotoCrop.open(window[0] != null ? window[0] : owner, img);
+                BufferedImage cropped = PhotoCrop.open(d, img);
                 if (cropped != null) {
+                    was[0] = picked[0];
                     picked[0] = cropped;
-                    preview.repaint();
+                    swapPicture.run();           // the new one fades in over the old
                 }
             }
         };
@@ -129,61 +132,45 @@ final class PlayerEditor {
             @Override public void mouseClicked(java.awt.event.MouseEvent e) { choose.run(); }
         });
 
+        // right of the picture: name, then Change picture / Remove
         JPanel right = new JPanel();
         right.setOpaque(false);
         right.setLayout(new BoxLayout(right, BoxLayout.Y_AXIS));
-        JLabel nameLabel = new JLabel("NAME");
-        nameLabel.setFont(AnalysisTheme.bold(zf(16f)));
-        nameLabel.setForeground(AnalysisTheme.TEXT_MUTED);
-        nameLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
-        JPanel well = new JPanel(new BorderLayout()) {
-            @Override protected void paintComponent(Graphics g) {
-                Graphics2D g2 = AnalysisTheme.smooth(g);
-                g2.setColor(AnalysisTheme.SOFT);
-                g2.fillRoundRect(0, 0, getWidth() - 1, getHeight() - 1, 14, 14);
-                g2.setColor(nameField.hasFocus() ? AnalysisTheme.GOLD : AnalysisTheme.CARD_BORDER);
-                g2.drawRoundRect(0, 0, getWidth() - 1, getHeight() - 1, 14, 14);
-                g2.dispose();
-            }
-        };
-        well.setOpaque(false);
-        well.add(nameField);
-        well.setAlignmentX(Component.LEFT_ALIGNMENT);
-        well.setMaximumSize(new Dimension(Integer.MAX_VALUE, z(62)));
-        nameField.addFocusListener(new java.awt.event.FocusAdapter() {
-            @Override public void focusGained(java.awt.event.FocusEvent e) { well.repaint(); }
-            @Override public void focusLost(java.awt.event.FocusEvent e) { well.repaint(); }
-        });
-        JPanel picButtons = new JPanel(new GridLayout(1, 2, z(10), 0));
+        stackField(right, PopKit.label("Name", PopKit.Glyph.USER), name, u(52), false);
+        JPanel picButtons = new JPanel(new GridLayout(1, 2, u(8), 0));
         picButtons.setOpaque(false);
-        picButtons.setAlignmentX(Component.LEFT_ALIGNMENT);
-        picButtons.setMaximumSize(new Dimension(Integer.MAX_VALUE, z(60)));
-        AnalysisTheme.Button change = new AnalysisTheme.Button("Change picture", AnalysisTheme.Kind.SECONDARY, choose);
-        change.setFont(AnalysisTheme.display(zf(20f)));
-        AnalysisTheme.Button remove = new AnalysisTheme.Button("Remove", AnalysisTheme.Kind.MUTED, () -> {
+        picButtons.add(PopKit.dark("Change picture", choose));
+        picButtons.add(PopKit.dark("Remove", () -> {
+            if (picked[0] == null) return;
+            was[0] = picked[0];
             picked[0] = null;
-            preview.repaint();
-        });
-        remove.setFont(AnalysisTheme.display(zf(20f)));
-        picButtons.add(change);
-        picButtons.add(remove);
-        right.add(nameLabel);
-        right.add(Box.createVerticalStrut(z(8)));
-        right.add(well);
-        right.add(Box.createVerticalStrut(z(16)));
+            swapPicture.run();                   // shrinks away, the letter fades in
+        }));
+        picButtons.setAlignmentX(Component.LEFT_ALIGNMENT);
+        picButtons.setPreferredSize(new Dimension(u(280), u(56)));
+        picButtons.setMaximumSize(new Dimension(Integer.MAX_VALUE, u(56)));
+        right.add(Box.createVerticalStrut(u(12)));
         right.add(picButtons);
+
+        JPanel top = new JPanel(new BorderLayout(u(18), 0));
+        top.setOpaque(false);
+        JPanel pvWrap = new JPanel(new GridBagLayout());
+        pvWrap.setOpaque(false);
+        pvWrap.add(preview);
+        top.add(pvWrap, BorderLayout.WEST);
+        top.add(right, BorderLayout.CENTER);
+
+        JPanel body = new JPanel();
+        body.setOpaque(false);
+        body.setLayout(new BoxLayout(body, BoxLayout.Y_AXIS));
+        top.setAlignmentX(Component.LEFT_ALIGNMENT);
+        body.add(top);
 
         // ── title + Elo ──
         final ChessTitle[] chosenTitle = { store.title(white) };
         Integer currentElo = store.elo(white);
-        JTextField eloField = new JTextField(currentElo == null ? "" : String.valueOf(currentElo));
-        eloField.setFont(AnalysisTheme.medium(zf(22f)));
-        eloField.setForeground(AnalysisTheme.TEXT_DARK);
-        eloField.setCaretColor(AnalysisTheme.GOLD_EDGE);
-        eloField.setSelectionColor(AnalysisTheme.SELECTED_BG);
-        eloField.setSelectedTextColor(Color.WHITE);
-        eloField.setOpaque(false);
-        eloField.setBorder(BorderFactory.createEmptyBorder(z(12), z(16), z(12), z(16)));
+        PopKit.Field elo = new PopKit.Field(currentElo == null ? "" : String.valueOf(currentElo), true);
+        JTextField eloField = elo.text;
         ((javax.swing.text.AbstractDocument) eloField.getDocument()).setDocumentFilter(new javax.swing.text.DocumentFilter() {
             private String keep(String in) { return in == null ? "" : in.replaceAll("[^0-9]", ""); }
             @Override public void insertString(FilterBypass fb, int off, String str, javax.swing.text.AttributeSet a)
@@ -197,241 +184,171 @@ final class PlayerEditor {
                 if (fb.getDocument().getLength() - len + add.length() <= 4) super.replace(fb, off, len, add, a);
             }
         });
+        FieldCheck.attach(eloField, null, t -> {
+            int v;
+            try { v = Integer.parseInt(t); } catch (NumberFormatException ex) { return "Numbers only"; }
+            if (v <= 0) return "Leave it empty, or type a rating";
+            if (v > 3500) return "3500 at most";
+            return null;
+        });
         java.util.function.Supplier<Integer> typedElo = () -> {
             String t = eloField.getText().trim();
             if (t.isEmpty()) return null;
             try { return Integer.parseInt(t); } catch (NumberFormatException ex) { return null; }
         };
-
         JLabel hint = new JLabel(" ");
-        hint.setFont(AnalysisTheme.medium(zf(15f)));
-        hint.setForeground(AnalysisTheme.TEXT_MUTED);
+        hint.setFont(PopKit.ui(13, 500));
+        hint.setForeground(PopKit.SUB);
         hint.setAlignmentX(Component.LEFT_ALIGNMENT);
 
-        JComponent titleButton = new JComponent() {
-            final AnalysisTheme.Fader hv = new AnalysisTheme.Fader(this::repaint, 140f);
-            {
-                setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-                setToolTipText("Select title");
-                addMouseListener(new java.awt.event.MouseAdapter() {
-                    @Override public void mouseEntered(java.awt.event.MouseEvent e) { hv.set(true); }
-                    @Override public void mouseExited(java.awt.event.MouseEvent e) { hv.set(false); }
-                });
-            }
-            @Override protected void paintComponent(Graphics g) {
-                Graphics2D g2 = AnalysisTheme.smooth(g);
-                int w = getWidth(), h = getHeight();
-                g2.setColor(AnalysisTheme.blend(AnalysisTheme.SOFT, AnalysisTheme.SOFT_2, hv.value()));
-                g2.fillRoundRect(0, 0, w - 1, h - 1, 14, 14);
-                g2.setColor(AnalysisTheme.blend(AnalysisTheme.CARD_BORDER, AnalysisTheme.GOLD, hv.value() * 0.7f));
-                g2.drawRoundRect(0, 0, w - 1, h - 1, 14, 14);
+        // the title: a dark box that opens a list of titles
+        PopKit.Choice titleButton = new PopKit.Choice("") {
+            @Override void paintInside(Graphics2D g, int w, float by, float bh, Color ink) {
                 ChessTitle t = chosenTitle[0];
-                int x = 16;
-                if (t != ChessTitle.NONE) x += t.paint(g2, x, h / 2f, 28f) + 10;
-                g2.setFont(AnalysisTheme.medium(zf(20f)));
-                g2.setColor(t == ChessTitle.NONE ? AnalysisTheme.TEXT_MUTED : AnalysisTheme.TEXT_DARK);
-                FontMetrics fm = g2.getFontMetrics();
-                g2.drawString(t == ChessTitle.NONE ? "None" : t.fullName, x, h / 2 + (fm.getAscent() - fm.getDescent()) / 2);
-                // chevron
-                g2.setStroke(new BasicStroke(2.4f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-                g2.setColor(AnalysisTheme.TEXT_MUTED);
-                int cx = w - 24, cy = h / 2;
-                g2.drawPolyline(new int[]{cx - 6, cx, cx + 6}, new int[]{cy - 3, cy + 3, cy - 3}, 3);
-                g2.dispose();
+                float x = PopKit.uf(14);
+                if (t != ChessTitle.NONE) x += t.paint(g, Math.round(x), by + bh / 2f, PopKit.uf(22)) + PopKit.uf(8);
+                g.setFont(PopKit.ui(15, 600));
+                g.setColor(t == ChessTitle.NONE ? PopKit.SUB : Color.WHITE);
+                FontMetrics fm = g.getFontMetrics();
+                g.drawString(t == ChessTitle.NONE ? "None" : t.fullName, x, by + bh / 2f + (fm.getAscent() - fm.getDescent()) / 2f);
+                g.setStroke(new BasicStroke(PopKit.uf(2.2f), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                g.setColor(PopKit.SUB);
+                float cx = w - PopKit.uf(20), cy = by + bh / 2f, c = PopKit.uf(5);
+                // the arrow flips over while the list is open
+                AcctKit.Tween flip = (AcctKit.Tween) getClientProperty("flip");
+                float fv = flip == null ? 0f : flip.value();
+                Graphics2D ga = (Graphics2D) g.create();
+                ga.translate(cx, cy);
+                ga.scale(1f, 1f - 2f * fv);
+                ga.draw(new java.awt.geom.Line2D.Float(-c, -c / 2, 0, c / 2));
+                ga.draw(new java.awt.geom.Line2D.Float(0, c / 2, c, -c / 2));
+                ga.dispose();
             }
         };
-        titleButton.setPreferredSize(new Dimension(z(10), z(58)));
-        titleButton.setMaximumSize(new Dimension(Integer.MAX_VALUE, z(58)));
-        titleButton.setAlignmentX(Component.LEFT_ALIGNMENT);
-
+        titleButton.setToolTipText("Select title");
+        AcctKit.Tween arrowFlip = new AcctKit.Tween(titleButton);
+        titleButton.putClientProperty("flip", arrowFlip);
         Runnable refreshHint = () -> {
             ChessTitle t = chosenTitle[0];
-            Integer e = typedElo.get();
-            if (t != ChessTitle.NONE) {
-                hint.setForeground(AnalysisTheme.TEXT_MUTED);
-                hint.setText(t.fullName + " -- leave Elo empty to hide it.");
-            } else {
-                hint.setForeground(AnalysisTheme.TEXT_MUTED);
-                hint.setText("Leave Elo empty to hide it.");
-            }
+            hint.setText(t != ChessTitle.NONE ? t.fullName + ". Leave Elo empty to hide it." : "Leave Elo empty to hide it.");
             titleButton.repaint();
+        };
+        titleButton.onPick = () -> {
+            JPopupMenu menu = new JPopupMenu();
+            menu.setBorder(BorderFactory.createLineBorder(PopKit.LINE, 1));
+            menu.setBackground(PopKit.BG);
+            arrowFlip.to(1f, 220);
+            menu.addPopupMenuListener(new javax.swing.event.PopupMenuListener() {
+                @Override public void popupMenuWillBecomeVisible(javax.swing.event.PopupMenuEvent e) { }
+                @Override public void popupMenuWillBecomeInvisible(javax.swing.event.PopupMenuEvent e) { arrowFlip.to(0f, 220); }
+                @Override public void popupMenuCanceled(javax.swing.event.PopupMenuEvent e) { arrowFlip.to(0f, 220); }
+            });
+            int[] itemIndex = {0};
+            for (ChessTitle t : ChessTitle.values()) {
+                final int at = itemIndex[0]++;
+                JComponent item = new JComponent() {
+                    boolean hover;
+                    // the list drops open: each line a beat after the one above
+                    final PopKit.Intro intro = new PopKit.Intro(this, 900);
+                    {
+                        setPreferredSize(new Dimension(Math.max(titleButton.getWidth(), u(300)), u(40)));
+                        setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+                        addMouseListener(new java.awt.event.MouseAdapter() {
+                            @Override public void mouseEntered(java.awt.event.MouseEvent m) { hover = true; repaint(); }
+                            @Override public void mouseExited(java.awt.event.MouseEvent m) { hover = false; repaint(); }
+                            @Override public void mouseReleased(java.awt.event.MouseEvent m) {
+                                SoundManager.playExtraSound("tap.wav");
+                                chosenTitle[0] = t;
+                                menu.setVisible(false);
+                                refreshHint.run();
+                            }
+                        });
+                    }
+                    @Override protected void paintComponent(Graphics g) {
+                        Graphics2D g2 = AnalysisTheme.smooth(g);
+                        int w = getWidth(), h = getHeight();
+                        float ip = PopKit.clamp((intro.ms() - at * 28f) / 220f);
+                        g2.setColor(PopKit.BG);
+                        g2.fillRect(0, 0, w, h);
+                        if (ip <= 0f) { g2.dispose(); return; }
+                        g2.translate(0, (1f - PopKit.out(ip)) * -PopKit.uf(8));
+                        g2.setComposite(AlphaComposite.SrcOver.derive(PopKit.clamp(ip * 1.5f)));
+                        g2.setColor(hover ? PopKit.CHIP : t == chosenTitle[0] ? new Color(226, 170, 22, 40) : PopKit.BG);
+                        g2.fillRect(0, 0, w, h);
+                        int x = u(12);
+                        if (t != ChessTitle.NONE) t.paint(g2, x, h / 2f, PopKit.uf(20));
+                        g2.setFont(PopKit.ui(14, 600));
+                        g2.setColor(Color.WHITE);
+                        FontMetrics fm = g2.getFontMetrics();
+                        int base = h / 2 + (fm.getAscent() - fm.getDescent()) / 2;
+                        g2.drawString(t == ChessTitle.NONE ? "None" : t.fullName, t == ChessTitle.NONE ? x : x + u(58), base);
+                        if (t != ChessTitle.NONE) {
+                            String r = t.minRating + "+";
+                            g2.setColor(PopKit.SUB);
+                            g2.drawString(r, w - u(14) - fm.stringWidth(r), base);
+                        }
+                        g2.dispose();
+                    }
+                };
+                menu.add(item);
+            }
+            menu.show(titleButton, 0, titleButton.getHeight() + u(4));
         };
         eloField.getDocument().addDocumentListener(new javax.swing.event.DocumentListener() {
             @Override public void insertUpdate(javax.swing.event.DocumentEvent e) { refreshHint.run(); }
             @Override public void removeUpdate(javax.swing.event.DocumentEvent e) { refreshHint.run(); }
             @Override public void changedUpdate(javax.swing.event.DocumentEvent e) { }
         });
-
-        titleButton.addMouseListener(new java.awt.event.MouseAdapter() {
-            @Override public void mousePressed(java.awt.event.MouseEvent ev) {
-                SoundManager.playExtraSound("tap.wav");
-                JPopupMenu menu = new JPopupMenu();
-                menu.setBorder(BorderFactory.createLineBorder(AnalysisTheme.CARD_BORDER, 1));
-                menu.setBackground(AnalysisTheme.CARD);
-                Integer e = typedElo.get();
-                for (ChessTitle t : ChessTitle.values()) {
-                    boolean ok = true;      // any title with any Elo -- it's the player's own call
-                    JComponent item = new JComponent() {
-                        boolean hover;
-                        {
-                            setPreferredSize(new Dimension(Math.max(titleButton.getWidth(), 470), 44));
-                            setCursor(Cursor.getPredefinedCursor(ok ? Cursor.HAND_CURSOR : Cursor.DEFAULT_CURSOR));
-                            if (!ok) setToolTipText("Needs a rating of " + t.minRating + "+");
-                            addMouseListener(new java.awt.event.MouseAdapter() {
-                                @Override public void mouseEntered(java.awt.event.MouseEvent m) { hover = true; repaint(); }
-                                @Override public void mouseExited(java.awt.event.MouseEvent m) { hover = false; repaint(); }
-                                @Override public void mouseReleased(java.awt.event.MouseEvent m) {
-                                    if (!ok) return;
-                                    SoundManager.playExtraSound("tap.wav");
-                                    chosenTitle[0] = t;
-                                    menu.setVisible(false);
-                                    refreshHint.run();
-                                }
-                            });
-                        }
-                        @Override protected void paintComponent(Graphics g) {
-                            Graphics2D g2 = AnalysisTheme.smooth(g);
-                            int w = getWidth(), h = getHeight();
-                            g2.setColor(hover && ok ? AnalysisTheme.HOVER_BG
-                                    : t == chosenTitle[0] ? AnalysisTheme.SELECTED_BG : AnalysisTheme.CARD);
-                            g2.fillRect(0, 0, w, h);
-                            if (!ok) g2.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER, 0.38f));
-                            int x = 14;
-                            int tagW = 76;
-                            if (t != ChessTitle.NONE) t.paint(g2, x, h / 2f, 26f);
-                            x += tagW;
-                            g2.setFont(AnalysisTheme.medium(zf(18f)));
-                            g2.setColor(AnalysisTheme.TEXT_DARK);
-                            FontMetrics fm = g2.getFontMetrics();
-                            int base = h / 2 + (fm.getAscent() - fm.getDescent()) / 2;
-                            g2.drawString(t == ChessTitle.NONE ? "None" : t.fullName, t == ChessTitle.NONE ? 14 : x, base);
-                            if (t != ChessTitle.NONE) {
-                                String r = t.minRating + "+";
-                                g2.setColor(AnalysisTheme.TEXT_MUTED);
-                                g2.drawString(r, w - 16 - fm.stringWidth(r), base);
-                            }
-                            g2.dispose();
-                        }
-                    };
-                    menu.add(item);
-                }
-                menu.show(titleButton, 0, titleButton.getHeight() + 4);
-            }
-        });
-
-        JPanel eloWell = new JPanel(new BorderLayout()) {
-            @Override protected void paintComponent(Graphics g) {
-                Graphics2D g2 = AnalysisTheme.smooth(g);
-                g2.setColor(AnalysisTheme.SOFT);
-                g2.fillRoundRect(0, 0, getWidth() - 1, getHeight() - 1, 14, 14);
-                g2.setColor(eloField.hasFocus() ? AnalysisTheme.GOLD : AnalysisTheme.CARD_BORDER);
-                g2.drawRoundRect(0, 0, getWidth() - 1, getHeight() - 1, 14, 14);
-                g2.dispose();
-            }
-        };
-        eloWell.setOpaque(false);
-        eloWell.add(eloField);
-        eloField.addFocusListener(new java.awt.event.FocusAdapter() {
-            @Override public void focusGained(java.awt.event.FocusEvent e) { eloWell.repaint(); }
-            @Override public void focusLost(java.awt.event.FocusEvent e) { eloWell.repaint(); }
-        });
-
-        JPanel labels = new JPanel(new GridBagLayout());
-        labels.setOpaque(false);
-        labels.setAlignmentX(Component.LEFT_ALIGNMENT);
-        labels.setMaximumSize(new Dimension(Integer.MAX_VALUE, z(90)));
-        GridBagConstraints gc = new GridBagConstraints();
-        gc.fill = GridBagConstraints.HORIZONTAL;
-        gc.gridy = 0; gc.gridx = 0; gc.weightx = 0.62; gc.insets = new Insets(z(0), z(0), z(8), z(10));
-        JLabel tl = new JLabel("TITLE");
-        tl.setFont(AnalysisTheme.bold(zf(16f)));
-        tl.setForeground(AnalysisTheme.TEXT_MUTED);
-        labels.add(tl, gc);
-        gc.gridx = 1; gc.weightx = 0.38; gc.insets = new Insets(z(0), z(0), z(8), z(0));
-        JLabel el = new JLabel("ELO");
-        el.setFont(AnalysisTheme.bold(zf(16f)));
-        el.setForeground(AnalysisTheme.TEXT_MUTED);
-        labels.add(el, gc);
-        gc.gridy = 1; gc.gridx = 0; gc.weightx = 0.62; gc.insets = new Insets(z(0), z(0), z(0), z(10));
-        labels.add(titleButton, gc);
-        gc.gridx = 1; gc.weightx = 0.38; gc.insets = new Insets(z(0), z(0), z(0), z(0));
-        eloWell.setPreferredSize(new Dimension(z(10), z(58)));
-        labels.add(eloWell, gc);
-
         if (store.hasTitleAndElo()) {
-            right.add(Box.createVerticalStrut(z(22)));
-            right.add(labels);
-            right.add(Box.createVerticalStrut(z(8)));
-            right.add(hint);
-        } else {
-            card.setPreferredSize(new Dimension(zw(760), z(470)));
+            JPanel titleCol = new JPanel();
+            titleCol.setOpaque(false);
+            titleCol.setLayout(new BoxLayout(titleCol, BoxLayout.Y_AXIS));
+            stackField(titleCol, PopKit.label("Title", PopKit.Glyph.CROWN), titleButton, u(54), false);
+            JPanel eloCol = new JPanel();
+            eloCol.setOpaque(false);
+            eloCol.setLayout(new BoxLayout(eloCol, BoxLayout.Y_AXIS));
+            stackField(eloCol, PopKit.label("Elo", PopKit.Glyph.STAR), elo, u(54), false);
+            JPanel row = new JPanel(new GridBagLayout());
+            row.setOpaque(false);
+            GridBagConstraints gc = new GridBagConstraints();
+            gc.fill = GridBagConstraints.HORIZONTAL;
+            gc.gridx = 0; gc.weightx = 0.62; gc.insets = new Insets(0, 0, 0, u(10));
+            row.add(titleCol, gc);
+            gc.gridx = 1; gc.weightx = 0.38; gc.insets = new Insets(0, 0, 0, 0);
+            row.add(eloCol, gc);
+            row.setAlignmentX(Component.LEFT_ALIGNMENT);
+            body.add(Box.createVerticalStrut(u(16)));
+            body.add(row);
+            body.add(Box.createVerticalStrut(u(8)));
+            body.add(hint);
         }
         refreshHint.run();
 
-        JPanel middle = new JPanel(new BorderLayout(z(22), z(0)));
-        middle.setOpaque(false);
-        JPanel pvWrap = new JPanel(new GridBagLayout());
-        pvWrap.setOpaque(false);
-        pvWrap.add(preview);
-        middle.add(pvWrap, BorderLayout.WEST);
-        middle.add(right, BorderLayout.CENTER);
-        card.add(middle, BorderLayout.CENTER);
-
-        JPanel buttons = new JPanel(new GridLayout(1, 2, z(16), 0));
-        buttons.setOpaque(false);
-        buttons.setPreferredSize(new Dimension(z(10), z(78)));
-        AnalysisTheme.Button cancelBtn = new AnalysisTheme.Button("CANCEL", AnalysisTheme.Kind.MUTED, closeWindow);
-        cancelBtn.setFont(AnalysisTheme.display(zf(25f)));
-        buttons.add(cancelBtn);
         Runnable save = () -> {
-            Integer elo = typedElo.get();
-            if (elo != null && elo <= 0) elo = null;
-            ChessTitle t = chosenTitle[0];
-            store.save(white, nameField.getText(), picked[0], t, elo);
-            closeWindow.run();
+            Integer e = typedElo.get();
+            if (e != null && e <= 0) e = null;
+            store.save(white, nameField.getText(), picked[0], chosenTitle[0], e);
+            d.dispose();
         };
         eloField.addActionListener(e -> save.run());
-        AnalysisTheme.Button saveBtn = new AnalysisTheme.Button("SAVE", AnalysisTheme.Kind.PRIMARY, save);
-        saveBtn.setFont(AnalysisTheme.display(zf(25f)));
-        buttons.add(saveBtn);
         nameField.addActionListener(e -> save.run());
-        card.add(buttons, BorderLayout.SOUTH);
+        PopKit.TabFrame frame = new PopKit.TabFrame(u(520), PopKit.Glyph.PEN, "Edit player",
+                "Click the picture to change it.", body,
+                PopKit.stack(PopKit.purple("Save", save), PopKit.dark("Cancel", d::dispose)), d::dispose);
         SwingUtilities.invokeLater(() -> { nameField.requestFocusInWindow(); nameField.selectAll(); });
-        openWindow(owner, card, window);
+        PopKit.show(d, frame, owner);
     }
 
-
-    /** Rounded, undecorated modal window in the dark card colours, centred over a dimmed screen. Blocks until closed. */
-    private static void openWindow(Window owner, JPanel card, JDialog[] holder) {
-        JDialog d = new BigPopup.InDialog(owner, "", Dialog.ModalityType.APPLICATION_MODAL);
-        d.setUndecorated(true);
-        holder[0] = d;
-        JPanel root = new JPanel(new BorderLayout()) {
-            @Override
-            protected void paintComponent(Graphics g) {
-                Graphics2D g2 = AnalysisTheme.smooth(g);
-                g2.setColor(AnalysisTheme.CARD);
-                g2.fillRect(0, 0, getWidth(), getHeight());
-                g2.setColor(AnalysisTheme.CARD_BORDER);
-                g2.setStroke(new BasicStroke(2f));
-                g2.drawRoundRect(1, 1, getWidth() - 3, getHeight() - 3, 40, 40);
-                g2.dispose();
-            }
-        };
-        root.setOpaque(true);
-        card.setOpaque(false);
-        root.add(card, BorderLayout.CENTER);
-        d.getRootPane().registerKeyboardAction(e -> d.dispose(),
-                KeyStroke.getKeyStroke(java.awt.event.KeyEvent.VK_ESCAPE, 0), JComponent.WHEN_IN_FOCUSED_WINDOW);
-        d.setContentPane(root);
-        d.pack();
-        try {
-            d.setShape(new java.awt.geom.RoundRectangle2D.Float(0, 0, d.getWidth(), d.getHeight(), 40, 40));
-        } catch (Exception ignored) {
-        }
-        d.setLocationRelativeTo(owner);
-        Runnable removeDim = Edition.dimBehind(owner);
-        d.setVisible(true);
-        removeDim.run();
+    /** A small label with the thing under it. */
+    private static void stackField(JPanel col, JComponent label, JComponent field, int h, boolean gapFirst) {
+        if (gapFirst) col.add(Box.createVerticalStrut(u(14)));
+        label.setAlignmentX(Component.LEFT_ALIGNMENT);
+        label.setMaximumSize(new Dimension(Integer.MAX_VALUE, u(22)));
+        field.setAlignmentX(Component.LEFT_ALIGNMENT);
+        field.setPreferredSize(new Dimension(u(200), h));
+        field.setMaximumSize(new Dimension(Integer.MAX_VALUE, h));
+        col.add(label);
+        col.add(Box.createVerticalStrut(u(6)));
+        col.add(field);
     }
 }

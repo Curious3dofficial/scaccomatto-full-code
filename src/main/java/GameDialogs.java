@@ -121,7 +121,8 @@ final class GameDialogs {
     static boolean confirmTakeback(Component anchor, java.util.List<String[]> plies) {
         JPanel chips = new JPanel(new FlowLayout(FlowLayout.CENTER, 14, 0));
         chips.setOpaque(false);
-        for (String[] p : plies) chips.add(new MoveChip(p[0], p[1]));
+        int ci = 0;
+        for (String[] p : plies) chips.add(new MoveChip(p[0], p[1], ci++));
         String msg = plies.size() > 1
                 ? "These moves are undone and it's your turn again."
                 : "This move is undone and it's your turn again.";
@@ -227,15 +228,42 @@ final class GameDialogs {
     /** One undone move: who played it on top, the move in a struck-through pill. */
     private static final class MoveChip extends JComponent {
         private final String who, move;
+        /** Arrives one after another; the strike line draws across after it lands. */
+        private final float delay;
+        private long start;
+        private Timer tick;
 
-        MoveChip(String who, String move) {
+        MoveChip(String who, String move, int index) {
             this.who = who == null ? "" : who.toUpperCase();
             this.move = move == null ? "" : move;
+            this.delay = 160 + index * 110;
             setPreferredSize(new Dimension(Math.max(150, 40 + getFontMetrics(AnalysisTheme.display(26f)).stringWidth(this.move)), 96));
         }
 
+        private float ms() {
+            if (start == 0) {
+                if (isPaintingForPrint() || !isShowing()) return 0f;
+                start = System.nanoTime();
+                tick = new Timer(15, e -> { repaint(); if (ms() > delay + 800) ((Timer) e.getSource()).stop(); });
+                tick.start();
+            }
+            return (System.nanoTime() - start) / 1e6f;
+        }
+
         @Override protected void paintComponent(Graphics g) {
+            float t = ms() - delay;
+            float p = Math.max(0f, Math.min(1f, t / 300f));
+            if (p <= 0f) return;
+            float strike = Math.max(0f, Math.min(1f, (t - 260f) / 260f));
             Graphics2D g2 = AnalysisTheme.smooth(g);
+            if (p < 1f) {
+                float c1 = 1.7f, c3 = c1 + 1f, q = p - 1f, e = 1f + c3 * q * q * q + c1 * q * q;
+                float sc = 0.8f + 0.2f * e;
+                g2.translate(getWidth() / 2f, getHeight() / 2f);
+                g2.scale(sc, sc);
+                g2.translate(-getWidth() / 2f, -getHeight() / 2f);
+                g2.setComposite(AlphaComposite.SrcOver.derive(Math.min(1f, p * 1.6f)));
+            }
             g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
             int w = getWidth(), h = getHeight();
             // who
@@ -260,7 +288,7 @@ final class GameDialogs {
             g2.setColor(new Color(AnalysisTheme.RED.getRed(), AnalysisTheme.RED.getGreen(), AnalysisTheme.RED.getBlue(), 190));
             g2.setStroke(new BasicStroke(2.2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
             int sy = ty - (fm.getAscent() - fm.getDescent()) / 2;
-            g2.drawLine(tx - 6, sy, tx + tw + 6, sy);
+            if (strike > 0f) g2.drawLine(tx - 6, sy, Math.round(tx - 6 + (tw + 12) * strike), sy);
             g2.dispose();
         }
     }
@@ -308,6 +336,23 @@ final class GameDialogs {
             this.choice = choice;
             this.handle = null;
             this.rematchIdx = -1;
+            this.card = null;
+            this.hasRematch = false;
+        }
+
+        // the game-over card
+        private final ResultCard card;
+        private final boolean hasRematch;
+
+        private ResultWindow(ResultCard card, JDialog dialog, Choice[] choice, boolean hasRematch) {
+            this.line = null;
+            this.rematchButton = null;
+            this.dialog = dialog;
+            this.choice = choice;
+            this.handle = null;
+            this.rematchIdx = -1;
+            this.card = card;
+            this.hasRematch = hasRematch;
         }
 
         private ResultWindow(RatingLine line, BigPopup.Handle handle, int rematchIdx) {
@@ -317,9 +362,19 @@ final class GameDialogs {
             this.choice = null;
             this.handle = handle;
             this.rematchIdx = rematchIdx;
+            this.card = null;
+            this.hasRematch = false;
         }
 
         void setRematchWaiting(boolean waiting) {
+            if (card != null) {
+                if (!hasRematch) return;
+                SwingUtilities.invokeLater(() -> {
+                    card.right.setText(waiting ? "Waiting\u2026" : "Rematch");
+                    card.right.setOn(!waiting);
+                });
+                return;
+            }
             if (handle != null) {
                 if (rematchIdx < 0) return;
                 handle.setLabel(rematchIdx, waiting ? "Waiting\u2026" : "Rematch");
@@ -336,6 +391,15 @@ final class GameDialogs {
 
         /** The other player left the board: no rematch possible -- a red "Opponent left", not pressable. */
         void setOpponentLeft() {
+            if (card != null) {
+                if (!hasRematch) return;
+                SwingUtilities.invokeLater(() -> {
+                    card.right.setText("Opponent left");
+                    card.right.setLook(ResultCard.RED, ResultCard.RED_DEEP, Color.WHITE);
+                    card.right.setOn(false);
+                });
+                return;
+            }
             if (handle != null) {
                 if (rematchIdx >= 0) handle.setLocked(rematchIdx, "Opponent left", new Color(214, 76, 64));
                 return;
@@ -349,6 +413,15 @@ final class GameDialogs {
         }
 
         void finishRematch() {
+            if (card != null) {
+                SwingUtilities.invokeLater(() -> {
+                    if (dialog.isDisplayable()) {
+                        choice[0] = Choice.REMATCH;
+                        dialog.dispose();
+                    }
+                });
+                return;
+            }
             if (handle != null) {
                 if (rematchIdx >= 0) handle.closeWith(rematchIdx);
                 return;
@@ -362,53 +435,71 @@ final class GameDialogs {
         }
 
         void setRating(double newRating, double delta) {
-            SwingUtilities.invokeLater(() -> line.set(newRating, delta));
+            if (card != null) SwingUtilities.invokeLater(() -> card.setRating(newRating, delta));
+            else SwingUtilities.invokeLater(() -> line.set(newRating, delta));
         }
 
         void ratingUnavailable() {
-            SwingUtilities.invokeLater(line::unavailable);
+            if (card != null) SwingUtilities.invokeLater(card::ratingUnavailable);
+            else SwingUtilities.invokeLater(line::unavailable);
         }
     }
 
     /** Small non-blocking rematch prompt docked to the bottom-right of the game window. */
     static JDialog rematchOfferPopup(Component anchor, Runnable accept, Runnable decline) {
+        return rematchOfferPopup(anchor, "Your opponent", null, accept, decline);
+    }
+
+    /** How long the offer stays up before it quietly declines itself. */
+    static final int REMATCH_SECONDS = 30;
+
+    /**
+     * The rematch offer: a small card in the bottom-right corner with the opponent's picture
+     * sitting on its top edge inside a countdown ring, "Rematch?", and Decline / Accept.
+     * The game behind keeps working. When the ring runs out it declines by itself.
+     */
+    static JDialog rematchOfferPopup(Component anchor, String name, java.awt.image.BufferedImage avatar,
+                                     Runnable accept, Runnable decline) {
         Window owner = anchor == null ? null
                 : anchor instanceof Window ? (Window) anchor : SwingUtilities.getWindowAncestor(anchor);
-        // drawn inside the game window, bottom right, above the result popup; the game
-        // behind stays usable
         BigPopup.InDialog dialog = new BigPopup.InDialog(owner, "", Dialog.ModalityType.MODELESS);
         dialog.floating = true;
+        dialog.fullBleed = true;
         dialog.setUndecorated(true);
         // the result window blocks the game window while it's open -- and with it every
         // window the game owns, this one included, so Accept/Decline couldn't be clicked
         dialog.setModalExclusionType(Dialog.ModalExclusionType.APPLICATION_EXCLUDE);
-        tint(dialog, anchor);
-        JPanel card = new JPanel();
-        card.setOpaque(true);
-        card.setBackground(AnalysisTheme.CARD);
-        card.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(AnalysisTheme.CARD_BORDER, 2, true),
-                BorderFactory.createEmptyBorder(18, 20, 18, 20)));
-        card.setLayout(new BoxLayout(card, BoxLayout.Y_AXIS));
-        JComponent title = centred("REMATCH?", AnalysisTheme.display(26f), AnalysisTheme.TEXT_DARK);
-        JComponent body = centred("Your opponent wants a rematch", AnalysisTheme.text(18f), AnalysisTheme.TEXT_BODY);
-        card.add(title);
-        card.add(Box.createVerticalStrut(8));
-        card.add(body);
-        card.add(Box.createVerticalStrut(16));
-        JPanel buttons = new JPanel(new GridLayout(1, 2, 10, 0));
-        buttons.setOpaque(false);
-        buttons.add(button("DECLINE", AnalysisTheme.Kind.DANGER, () -> {
+        RematchCard card = new RematchCard(name, avatar);
+        boolean[] answered = {false};
+        Runnable no = () -> {
+            if (answered[0]) return;
+            answered[0] = true;
+            card.stop();
             dialog.dispose();
             if (decline != null) decline.run();
-        }));
-        buttons.add(button("ACCEPT", AnalysisTheme.Kind.SUCCESS, () -> {
-            dialog.dispose();
-            if (accept != null) accept.run();
-        }));
-        card.add(buttons);
+        };
+        card.left.onClick(no);
+        card.right.onClick(() -> {
+            if (answered[0]) return;
+            answered[0] = true;
+            card.stop();
+            // the ring fills up gold, then it's off to the rematch
+            card.fillRing(() -> {
+                dialog.dispose();
+                if (accept != null) accept.run();
+            });
+        });
+        card.onTimeUp = no;
         dialog.setContentPane(card);
         dialog.pack();
+        dialog.shadowTop = card.top();
+        try {
+            dialog.setShape(new RoundRectangle2D.Float(0, 0, dialog.getWidth(), dialog.getHeight(), card.arc(), card.arc()));
+        } catch (Exception ignored) {
+        }
+        dialog.addWindowListener(new java.awt.event.WindowAdapter() {
+            @Override public void windowClosed(java.awt.event.WindowEvent e) { card.stop(); }
+        });
         // Not "always on top": that floated it over every other app too. Owned by the game
         // window, it stays above the game and goes away with it (other app in front,
         // minimised); it's also hidden while the game window isn't the active one.
@@ -473,60 +564,56 @@ final class GameDialogs {
     }
 
     static Choice result(Component anchor, Result r, java.util.function.Consumer<ResultWindow> onOpen) {
-        // the pictures and rating grow and shrink with the popup (as one block)
-        JPanel extra = new JPanel(null) {
-            @Override public void doLayout() {
-                float k = getHeight() / (float) Math.max(1, getPreferredSize().height);
-                int ph = Math.round(268 * k);
-                for (Component c : getComponents()) {
-                    if (c instanceof Players) c.setBounds(0, 0, getWidth(), ph);
-                    else c.setBounds(0, ph + Math.round(18 * k), getWidth(), Math.round(48 * k));
-                }
+        if (!SwingUtilities.isEventDispatchThread()) {
+            Choice[] out = {Choice.CLOSE};
+            try {
+                SwingUtilities.invokeAndWait(() -> out[0] = result(anchor, r, onOpen));
+            } catch (Exception e) {
+                return Choice.CLOSE;
             }
-        };
-        extra.setOpaque(false);
-        extra.putClientProperty(BigPopup.SCALES, Boolean.TRUE);
-        Players players = new Players(r);
-        extra.add(players);
-        RatingLine rating = new RatingLine();
-        if (r.rated) extra.add(rating);
-        Dimension pp = players.getPreferredSize(), rp = r.rated ? rating.getPreferredSize() : new Dimension(0, 0);
-        extra.setPreferredSize(new Dimension(Math.max(pp.width, rp.width), pp.height + (r.rated ? 18 + rp.height : 0)));
+            return out[0];
+        }
+        Window owner = anchor == null ? null
+                : anchor instanceof Window ? (Window) anchor : SwingUtilities.getWindowAncestor(anchor);
+        BigPopup.InDialog d = AcctKit.dialog(owner, r.title, true);
+        tint(d, anchor);
+        // two buttons: Menu, and New game / Play again / Rematch (no Game Review here)
+        Choice rightPick = r.canRematch ? Choice.REMATCH : r.canNewGame ? Choice.NEW_GAME : null;
+        String rightLabel = rightPick == Choice.REMATCH ? "Rematch"
+                : rightPick == Choice.NEW_GAME ? sentence(r.newGameLabel) : null;
+        ResultCard card = new ResultCard(r, "Menu", rightLabel == null ? "Menu" : rightLabel);
+        Choice[] choice = {Choice.CLOSE};
+        Runnable shut = d::dispose;
+        card.close.onClick(() -> { choice[0] = Choice.CLOSE; shut.run(); });
+        card.left.onClick(() -> { choice[0] = Choice.MENU; shut.run(); });
+        if (rightPick == null) {
+            card.left.setVisible(false);              // just the one Menu button, full width
+            card.right.onClick(() -> { choice[0] = Choice.MENU; shut.run(); });
+        } else if (rightPick == Choice.REMATCH) {
+            card.right.onClick(() -> {
+                if (r.onRematch != null) r.onRematch.run();   // stays open while the opponent answers
+                else { choice[0] = Choice.REMATCH; shut.run(); }
+            });
+        } else {
+            card.right.onClick(() -> { choice[0] = Choice.NEW_GAME; shut.run(); });
+        }
+        AcctKit.escCloses(d);
+        d.getRootPane().registerKeyboardAction(e -> card.right.click(),
+                KeyStroke.getKeyStroke(java.awt.event.KeyEvent.VK_ENTER, 0), JComponent.WHEN_IN_FOCUSED_WINDOW);
+        d.setContentPane(card);
+        AcctKit.fit(d);
+        d.setLocationRelativeTo(owner);
+        if (onOpen != null) onOpen.accept(new ResultWindow(card, d, choice, rightPick == Choice.REMATCH));
+        card.start();
+        d.setVisible(true);                            // modal: returns once closed
+        return choice[0];
+    }
 
-        java.util.List<String> labels = new java.util.ArrayList<>();
-        java.util.List<Choice> picks = new java.util.ArrayList<>();
-        java.util.List<Color> fills = new java.util.ArrayList<>();
-        Color green = new Color(62, 166, 92);
-        if (r.canNewGame) { labels.add(r.newGameLabel); picks.add(Choice.NEW_GAME); fills.add(null); }
-        if (r.canRematch) { labels.add("Rematch"); picks.add(Choice.REMATCH); fills.add(green); }
-        if (r.canReview) { labels.add("Game Review"); picks.add(Choice.REVIEW); fills.add(BigPopup.Tone.PRIMARY.color); }
-        else if (r.reviewLocked) { labels.add("Game Review"); picks.add(Choice.REVIEW); fills.add(null); }
-        labels.add("Menu"); picks.add(Choice.MENU); fills.add(null);
-        int lockedReviewIdx = r.reviewLocked && !r.canReview ? picks.indexOf(Choice.REVIEW) : -1;
-        int reviewIdx = lockedReviewIdx >= 0 ? -1 : picks.indexOf(Choice.REVIEW);
-        int rematchIdx = picks.indexOf(Choice.REMATCH);
-        int primary = reviewIdx >= 0 ? reviewIdx : 0;
-
-        // the buttons keep their colours (the green/red is only the glow and the ring)
-        if (reviewIdx < 0 && fills.get(0) == null) fills.set(0, BigPopup.Tone.PRIMARY.color);
-        BigPopup.Options o = new BigPopup.Options();
-        o.closeButton = true;
-        o.fills = fills.toArray(new Color[0]);
-        o.keepOpen = i -> {
-            if (i == rematchIdx && r.onRematch != null) {
-                r.onRematch.run();            // stays open while the opponent answers
-                return true;
-            }
-            return false;
-        };
-        o.onOpen = h -> {
-            if (lockedReviewIdx >= 0) h.setEnabled(lockedReviewIdx, false);   // greyed: classic chess only
-            if (onOpen != null) onOpen.accept(new ResultWindow(rating, h, rematchIdx));
-        };
-        // no badge: the players' pictures are the picture here
-        int pick = BigPopup.show(anchor, resultTone(r), BigPopup.Icon.NONE, r.title, r.detail, extra,
-                labels.toArray(new String[0]), primary, -1, o);
-        return pick < 0 || pick >= picks.size() ? Choice.CLOSE : picks.get(pick);
+    /** "NEW GAME" -> "New game". */
+    private static String sentence(String s) {
+        if (s == null || s.isBlank()) return "New game";
+        String low = s.trim().toLowerCase(java.util.Locale.ROOT);
+        return Character.toUpperCase(low.charAt(0)) + low.substring(1);
     }
 
     /** Both players with the score between them; the winner's picture gets a purple ring. */
@@ -637,6 +724,169 @@ final class GameDialogs {
                 g2.drawString(delta, x + fa.stringWidth(rating) + gap, base);
             }
             g2.dispose();
+        }
+    }
+
+    /** The rematch offer's card (see {@link #rematchOfferPopup}). */
+    static final class RematchCard extends JPanel {
+        private static int u(float v) { return ResultCard.u(v); }
+        private static final int W = 420, TOP = 36, RING = 72, AV = 56;
+        private final String name;
+        private final java.awt.image.BufferedImage avatar;
+        final ResultCard.Btn left, right;
+        Runnable onTimeUp;
+        private final long start = System.nanoTime();
+        private final Timer tick;
+        private float left01 = 1f;
+        private int secs = REMATCH_SECONDS;
+        /** After it lands: the ring draws itself in, the picture pops, the words and buttons rise. */
+        private final PopKit.Intro intro = new PopKit.Intro(this, 1200);
+        private final java.util.Map<Component, float[]> timing = new java.util.HashMap<>();
+        private final AcctKit.Tween fill = new AcctKit.Tween(this);
+
+        RematchCard(String name, java.awt.image.BufferedImage avatar) {
+            super(null);
+            this.name = name == null || name.isBlank() ? "Your opponent" : name;
+            this.avatar = avatar;
+            setOpaque(false);
+            left = new ResultCard.Btn("Decline", ResultCard.BTN, ResultCard.BTN_EDGE, new Color(233, 232, 238));
+            right = new ResultCard.Btn("Accept", BigPopup.BOARD, BigPopup.BOARD_LEDGE, BigPopup.P_INK_DARK);
+            add(left);
+            add(right);
+            timing.put(left, new float[] {240, 300});
+            timing.put(right, new float[] {290, 300});
+            fill.set(0f);
+            setPreferredSize(new Dimension(u(W), u(TOP) + u(206)));
+            tick = new Timer(40, e -> {
+                float t = (System.nanoTime() - start) / 1e9f;
+                left01 = Math.max(0f, 1f - t / REMATCH_SECONDS);
+                int s = (int) Math.ceil(REMATCH_SECONDS - t);
+                if (s != secs) secs = Math.max(0, s);
+                repaint(0, 0, getWidth(), u(TOP) + u(150));
+                if (left01 <= 0f) {
+                    ((Timer) e.getSource()).stop();
+                    if (onTimeUp != null) onTimeUp.run();
+                }
+            });
+            tick.start();
+        }
+
+        private java.awt.image.BufferedImage scaledPic;
+
+        private java.awt.image.BufferedImage scaled(int size) {
+            if (scaledPic == null || scaledPic.getWidth() != size) {
+                java.awt.image.BufferedImage out = new java.awt.image.BufferedImage(Math.max(1, size), Math.max(1, size), java.awt.image.BufferedImage.TYPE_INT_ARGB);
+                Graphics2D sg = out.createGraphics();
+                sg.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC);
+                sg.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY);
+                sg.drawImage(avatar, 0, 0, size, size, null);
+                sg.dispose();
+                scaledPic = out;
+            }
+            return scaledPic;
+        }
+
+        int top() { return u(TOP); }
+        float arc() { return u(26) * 2f; }
+        void stop() { tick.stop(); }
+
+        /** Accepted: the ring fills up gold, then {@code done} runs. */
+        void fillRing(Runnable done) { fill.to(1f, 260, done); }
+
+        @Override protected void paintChildren(Graphics g) {
+            if (intro.done()) super.paintChildren(g);
+            else PopKit.paintStaged(this, g, intro, timing, super::paintChildren);
+        }
+
+        @Override public void doLayout() {
+            int w = getWidth(), pad = u(24), gap = u(10);
+            int bw = (w - 2 * pad - gap) / 2, by = getHeight() - u(22) - u(60);
+            left.setBounds(pad, by, bw, u(60));
+            right.setBounds(pad + bw + gap, by, bw, u(60));
+        }
+
+        @Override protected void paintComponent(Graphics g0) {
+            Graphics2D g = AnalysisTheme.smooth(g0);
+            int w = getWidth(), h = getHeight(), top = u(TOP);
+            float arc = arc();
+            g.setColor(ResultCard.BG);
+            g.fill(new RoundRectangle2D.Float(0, top, w, h - top, arc, arc));
+            g.setColor(new Color(255, 255, 255, 14));
+            g.draw(new RoundRectangle2D.Float(0.5f, top + 0.5f, w - 1, h - top - 1, arc, arc));
+            float ms = intro.ms();
+            // the picture in its countdown ring, half above the card
+            float rd = u(RING), cx = w / 2f, cy = top;
+            float ringIn = PopKit.out(PopKit.clamp(ms / 420f));
+            // the last 5 seconds: the ring turns red and gives a little pulse each second
+            boolean hurry = secs <= 5 && left01 > 0f;
+            float beat = hurry ? (float) Math.max(0, Math.sin(((System.nanoTime() - start) / 1e9f % 1f) * Math.PI)) : 0f;
+            float pulse = 1f + 0.07f * beat;
+            g.setColor(ResultCard.BG);
+            g.fill(new java.awt.geom.Ellipse2D.Float(cx - rd / 2, cy - rd / 2, rd, rd));
+            float sw = u(4), rr = (rd - sw - u(2)) * pulse;
+            g.setStroke(new BasicStroke(sw, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+            g.setColor(ResultCard.BTN);
+            g.draw(new java.awt.geom.Arc2D.Float(cx - rr / 2, cy - rr / 2, rr, rr, 90, 360 * ringIn, java.awt.geom.Arc2D.OPEN));
+            float fv = fill.value();
+            float shown = Math.min(left01, ringIn) + (1f - Math.min(left01, ringIn)) * fv;
+            g.setColor(hurry && fv <= 0f ? ResultCard.RED : BigPopup.BOARD);
+            g.draw(new java.awt.geom.Arc2D.Float(cx - rr / 2, cy - rr / 2, rr, rr, 90, 360 * shown, java.awt.geom.Arc2D.OPEN));
+            float ap = PopKit.clamp((ms - 60f) / 320f);
+            if (ap <= 0f) { paintWords(g, w, top, ms); g.dispose(); return; }
+            float as = 0.5f + 0.5f * PopKit.back(ap, 2f);
+            g = (Graphics2D) g.create();
+            g.translate(cx, cy);
+            g.scale(as, as);
+            g.translate(-cx, -cy);
+            float ad = u(AV);
+            java.awt.Shape circle = new java.awt.geom.Ellipse2D.Float(cx - ad / 2, cy - ad / 2, ad, ad);
+            Graphics2D gp = (Graphics2D) g.create();
+            if (avatar != null) {
+                // filled with the picture (not clipped), so the round edge stays smooth
+                gp.setColor(Color.WHITE);
+                gp.fill(circle);
+                gp.setPaint(new TexturePaint(scaled(Math.round(ad)), new java.awt.geom.Rectangle2D.Float(cx - ad / 2, cy - ad / 2, ad, ad)));
+                gp.fill(circle);
+            } else {
+                gp.setPaint(new GradientPaint(0, cy - ad / 2, new Color(74, 72, 86), 0, cy + ad / 2, new Color(38, 37, 44)));
+                gp.fill(circle);
+                gp.setColor(Color.WHITE);
+                gp.setFont(AcctKit.display(ad / AcctKit.S * 0.48f));
+                FontMetrics fm = gp.getFontMetrics();
+                String l = name.trim().substring(0, 1).toUpperCase();
+                gp.drawString(l, cx - fm.stringWidth(l) / 2f, cy + (fm.getAscent() - fm.getDescent()) / 2f);
+            }
+            gp.dispose();
+            g.dispose();
+            paintWords((Graphics2D) g0.create(), w, top, ms);
+        }
+
+        /** "Rematch?" and the line under it, rising in after the picture. */
+        private void paintWords(Graphics2D g, int w, int top, float ms) {
+            float wp = PopKit.clamp((ms - 140f) / 300f);
+            if (wp <= 0f) { g.dispose(); return; }
+            g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+            g.translate(0, (1f - PopKit.out(wp)) * u(10));
+            g.setComposite(AlphaComposite.SrcOver.derive(PopKit.clamp(wp * 1.5f)));
+            g.setColor(Color.WHITE);
+            g.setFont(AcctKit.display(28 * 1.25f));
+            FontMetrics ft = g.getFontMetrics();
+            String t = "Rematch?";
+            int ty = top + u(RING) / 2 + u(14) + ft.getAscent() - Math.round(ft.getDescent() * 0.5f);
+            g.drawString(t, (w - ft.stringWidth(t)) / 2, ty);
+            g.setFont(AcctKit.ui(15 * 1.25f, 500));
+            g.setColor(ResultCard.SUB);
+            FontMetrics fs = g.getFontMetrics();
+            String sub = name + " wants another game \u00B7 " + secs + "s";
+            String shown = sub;
+            if (fs.stringWidth(shown) > w - u(40)) {
+                String nm = name;
+                while (nm.length() > 1 && fs.stringWidth(nm + "\u2026 wants another game \u00B7 " + secs + "s") > w - u(40)) nm = nm.substring(0, nm.length() - 1);
+                shown = nm + "\u2026 wants another game \u00B7 " + secs + "s";
+            }
+            g.drawString(shown, (w - fs.stringWidth(shown)) / 2, ty + u(8) + fs.getAscent());
+            g.dispose();
         }
     }
 }

@@ -112,6 +112,28 @@ final class CountryFlags {
         };
     }
 
+    /** Each account's country as last seen (shown at once next time, then kept up to date). */
+    private static final Map<String, String> LAST = new ConcurrentHashMap<>();
+
+    static String lastKnown(String uid) {
+        String c = uid == null ? null : LAST.get(uid);
+        return c == null || c.isEmpty() ? null : c;
+    }
+
+    /**
+     * Follows an account's country as it changes (a player picking a new one shows on the
+     * other screen within a moment). {@code onCountry} gets the code, or null for none; on
+     * the listening thread. Stop it with the returned handle.
+     */
+    static FirebaseLink.Listening watch(String uid, java.util.function.Consumer<String> onCountry) {
+        return FirebaseLink.listen("players/" + uid + "/country", (path, data) -> {
+            if (!"/".equals(path) && !path.isEmpty()) return;
+            String c = data instanceof String && valid((String) data) ? ((String) data).toUpperCase(Locale.ROOT) : null;
+            LAST.put(uid, c == null ? "" : c);
+            onCountry.accept(c);
+        }, null);
+    }
+
     // ── with the account ──────────────────────────────────────────────────────
 
     /** Picks your country ({@code null}: don't show one) and saves it with your account. */
@@ -145,11 +167,12 @@ final class CountryFlags {
         Thread t = new Thread(() -> {
             try {
                 Object c = FirebaseLink.get("players/" + FirebaseLink.uid() + "/country");
-                String picked = AppSettings.str("country", "");
-                if (c instanceof String && valid((String) c) && picked.isEmpty()) {
+                if (c instanceof String && valid((String) c)) {
+                    // the account's own country always wins: this computer follows it (another
+                    // account used here before must never overwrite this one's)
                     AppSettings.setStr("country", ((String) c).toUpperCase(Locale.ROOT));
-                } else if (!(c instanceof String) || !c.equals(mine())) {
-                    pushMine();
+                } else {
+                    pushMine();                       // no country on the account yet: this computer's
                 }
             } catch (Exception ignored) {
             }

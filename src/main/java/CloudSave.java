@@ -7,8 +7,9 @@ import java.util.Map;
 /**
  * Signed in: achievements follow you to any computer. Each account keeps its own progress
  * (separate from the guest's on this computer): on signing in, what's saved in the account
- * (saves/UID/ach) is loaded into it; after that, every change is saved a few seconds later. (Settings travel the same
- * way through AccountApiClient.getSettings / updateSettings.)
+ * (saves/UID/ach) is loaded into it; after that, every change is saved a few seconds later. Unlocking only ever
+ * adds (a badge earned on either computer stays earned, counters keep the higher number), so two computers on
+ * one account never undo each other. Settings stay on each computer.
  */
 final class CloudSave {
     private CloudSave() { }
@@ -30,6 +31,7 @@ final class CloudSave {
                 }
                 Achievements.absorb(saved);
                 upload();
+                RatedGuard.sendLeftovers();        // a rated game quit (or not sent) last time
             } catch (Exception e) {
                 System.err.println("Cloud save unavailable: " + e.getMessage());
             }

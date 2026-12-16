@@ -4,6 +4,7 @@ import java.awt.*;
 import java.awt.event.KeyEvent;
 import java.awt.geom.Ellipse2D;
 import java.awt.geom.RoundRectangle2D;
+import java.awt.image.BufferedImage;
 
 /**
  * "Report NAME": pick what happened (grouped: behaviour, fair play, other), add a note if
@@ -24,141 +25,152 @@ final class ReportDialog {
             PlayerCard.confirmOnly(owner, "Already reported", Moderation.cooldownMessage(info.name, wait));
             return;
         }
-        JDialog d = new BigPopup.InDialog(owner, "Report", Dialog.ModalityType.APPLICATION_MODAL);
-        d.setUndecorated(true);
-        JPanel c = PlayerCard.roundPanel();
-        c.setLayout(new BorderLayout(0, 14));
-        c.setBorder(new EmptyBorder(22, 26, 22, 26));
+        BigPopup.InDialog d = AcctKit.dialog(owner, "Report", true);
+        String name = info.anonymous ? "this player" : info.name;
+        JPanel body = AcctKit.column(AcctKit.s(40), AcctKit.s(24));
+        body.add(AcctKit.heading("Report " + name, 30));
+        body.add(AcctKit.gapV(4));
+        body.add(AcctKit.sub("What happened? Pick the closest one.", 440));
+        body.add(AcctKit.gapV(2));
 
-        JPanel head = new JPanel(new BorderLayout());
-        head.setOpaque(false);
-        head.putClientProperty(PopupCentring.KEEP_ALIGNMENT, Boolean.TRUE);
-        JLabel title = new JLabel("Report " + info.name);
-        title.setFont(MainMenu.variantDisplayFont(26f));
-        title.setForeground(INK);
-        head.add(title, BorderLayout.WEST);
-        PlayerCard.CardButton close = new PlayerCard.CardButton("", false) {
-            @Override protected void paintComponent(Graphics g0) {
-                super.paintComponent(g0);
-                Graphics2D g = (Graphics2D) g0.create();
-                g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-                g.setColor(INK);
-                g.setStroke(new BasicStroke(2.2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-                int cx = getWidth() / 2, cy = getHeight() / 2, r = 7;
-                g.drawLine(cx - r, cy - r, cx + r, cy + r);
-                g.drawLine(cx - r, cy + r, cx + r, cy - r);
-                g.dispose();
-            }
-        };
-        close.setPreferredSize(new Dimension(44, 40));
-        close.addActionListener(e -> d.dispose());
-        head.add(close, BorderLayout.EAST);
-        c.add(head, BorderLayout.NORTH);
-
-        JPanel list = new JPanel();
-        list.setOpaque(false);
-        list.setLayout(new BoxLayout(list, BoxLayout.Y_AXIS));
-        list.putClientProperty(PopupCentring.KEEP_ALIGNMENT, Boolean.TRUE);
-        ButtonGroup group = new ButtonGroup();
+        // the reasons, grouped (behaviour, fair play, other): click one to choose it
         final String[] chosen = {null};
-        String lastGroup = null;
-        PlayerCard.CardButton send = new PlayerCard.CardButton("Report", true);
+        AcctKit.KButton send = new AcctKit.KButton("Send report", AcctKit.Look.DANGER, AcctKit.Ico.SEND, false);
         send.setEnabled(false);
+        java.util.List<AcctKit.ListRow> rows = new java.util.ArrayList<>();
+        java.util.List<AcctKit.RadioMark> marks = new java.util.ArrayList<>();
+        String lastGroup = null;
+        JPanel reasons = new JPanel(new GridLayout(0, 2, AcctKit.s(6), AcctKit.s(4)));
+        reasons.setOpaque(false);
+        reasons.putClientProperty(PopupCentring.KEEP_ALIGNMENT, Boolean.TRUE);
         for (String[] r : Moderation.REASONS) {
             if (!r[0].equals(lastGroup)) {
-                if (lastGroup != null) list.add(Box.createVerticalStrut(10));
-                JLabel g = new JLabel(r[0]);
-                g.setFont(MainMenu.variantDisplayFont(15f));
-                g.setForeground(MUTED);
-                g.setAlignmentX(0f);
-                list.add(g);
-                list.add(Box.createVerticalStrut(4));
+                if (lastGroup != null) {
+                    body.add(AcctKit.row(reasons));
+                    reasons = new JPanel(new GridLayout(0, 2, AcctKit.s(6), AcctKit.s(4)));
+                    reasons.setOpaque(false);
+                    reasons.putClientProperty(PopupCentring.KEEP_ALIGNMENT, Boolean.TRUE);
+                }
+                JLabel g = AcctKit.section(r[0]);
+                g.setBorder(new EmptyBorder(AcctKit.s(8), AcctKit.s(2), AcctKit.s(5), 0));
+                body.add(g);
                 lastGroup = r[0];
             }
-            JRadioButton b = new JRadioButton(r[2]);
-            b.setFont(UiFonts.subtext(16f));
-            b.setForeground(INK);
-            b.setOpaque(false);
-            b.setFocusPainted(false);
-            b.setIcon(dot(false));
-            b.setSelectedIcon(dot(true));
-            b.setIconTextGap(10);
-            b.setBorder(new EmptyBorder(5, 2, 5, 2));
-            b.setAlignmentX(0f);
-            b.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-            b.addActionListener(e -> { chosen[0] = r[1]; send.setEnabled(true); });
-            group.add(b);
-            list.add(b);
+            AcctKit.RadioMark mark = new AcctKit.RadioMark();
+            AcctKit.ListRow row = new AcctKit.ListRow(mark, r[2], null) {
+                @Override protected void paintComponent(Graphics g0) {
+                    Graphics2D g = AcctKit.quality(g0);
+                    float on = mark.amount.value();        // eases in and out with the dot
+                    float hv = hoverValue();
+                    RoundRectangle2D shape = new RoundRectangle2D.Float(AcctKit.sf(0.75f), AcctKit.sf(0.75f),
+                            getWidth() - AcctKit.sf(1.5f), getHeight() - AcctKit.sf(1.5f), AcctKit.s(24), AcctKit.s(24));
+                    g.setColor(AcctKit.mix(AcctKit.mix(Color.WHITE, AcctKit.HOVER, hv * (1f - on)), UiTheme.c(255, 251, 242), on));
+                    g.fill(shape);
+                    g.setColor(AcctKit.mix(AcctKit.LINE, AcctKit.GOLD, on));
+                    g.setStroke(new BasicStroke(Math.max(1f, AcctKit.sf(1f + 0.5f * on))));
+                    g.draw(shape);
+                    g.dispose();
+                }
+            };
+            row.title.setFont(AcctKit.ui(14, 500));
+            row.title.setText(r[2]);
+            row.setBorder(new EmptyBorder(AcctKit.s(8), AcctKit.s(12), AcctKit.s(8), AcctKit.s(10)));
+            rows.add(row);
+            marks.add(mark);
+            row.clickable(() -> {
+                SoundManager.playExtraSound("tap.wav");
+                chosen[0] = r[1];
+                for (AcctKit.RadioMark m : marks) m.setOn(m == mark);
+                send.setEnabled(true);
+            });
+            reasons.add(row);
         }
-        list.add(Box.createVerticalStrut(12));
-        JLabel noteLabel = new JLabel("Anything else? (optional)");
-        noteLabel.setFont(UiFonts.subtext(14f));
-        noteLabel.setForeground(MUTED);
-        noteLabel.setAlignmentX(0f);
-        list.add(noteLabel);
-        list.add(Box.createVerticalStrut(4));
-        JTextArea note = new JTextArea(3, 30);
+        body.add(AcctKit.row(reasons));
+        body.add(AcctKit.gapV(12));
+
+        JTextArea note = new JTextArea(3, 30) {
+            @Override protected void paintComponent(Graphics g0) {
+                if (getText().isEmpty()) {
+                    super.paintComponent(g0);
+                    Graphics2D g = AcctKit.quality(g0);
+                    g.setFont(getFont());
+                    g.setColor(AcctKit.FAINT);
+                    g.drawString("Add details that help us check it\u2026", getInsets().left,
+                            getInsets().top + g.getFontMetrics().getAscent());
+                    g.dispose();
+                    return;
+                }
+                super.paintComponent(g0);
+            }
+        };
         note.setLineWrap(true);
         note.setWrapStyleWord(true);
-        note.setFont(UiFonts.subtext(15f));
-        note.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(EDGE),
-                new EmptyBorder(6, 8, 6, 8)));
+        note.setOpaque(false);
+        note.setFont(AcctKit.ui(14, 400));
+        note.setForeground(AcctKit.INK);
+        note.setCaretColor(AcctKit.INK);
+        note.setBorder(new EmptyBorder(AcctKit.s(10), AcctKit.s(14), AcctKit.s(10), AcctKit.s(14)));
         note.setDocument(new javax.swing.text.PlainDocument() {
             @Override public void insertString(int offs, String str, javax.swing.text.AttributeSet a)
                     throws javax.swing.text.BadLocationException {
                 if (str != null && getLength() + str.length() <= 500) super.insertString(offs, str, a);
             }
         });
-        JScrollPane noteScroll = new JScrollPane(note);
+        JScrollPane noteScroll = new JScrollPane(note) {
+            @Override protected void paintComponent(Graphics g0) {
+                Graphics2D g = AcctKit.quality(g0);
+                AcctKit.paintBox(g, this, note.isFocusOwner(), false, false, 0);
+                g.dispose();
+            }
+        };
+        noteScroll.setOpaque(false);
+        noteScroll.getViewport().setOpaque(false);
         noteScroll.setBorder(null);
-        noteScroll.setAlignmentX(0f);
-        noteScroll.setMaximumSize(new Dimension(Integer.MAX_VALUE, 80));
-        list.add(noteScroll);
-        c.add(list, BorderLayout.CENTER);
+        note.addFocusListener(new java.awt.event.FocusAdapter() {
+            @Override public void focusGained(java.awt.event.FocusEvent e) { noteScroll.repaint(); }
+            @Override public void focusLost(java.awt.event.FocusEvent e) { noteScroll.repaint(); }
+        });
+        noteScroll.setPreferredSize(new Dimension(AcctKit.s(300), AcctKit.s(54)));
+        JLabel optional = new JLabel("optional");
+        optional.setFont(AcctKit.ui(13, 500));
+        optional.setForeground(AcctKit.FAINT);
+        body.add(AcctKit.fieldBlock("Anything else?", noteScroll, optional, null));
+        body.add(AcctKit.gapV(14));
 
-        JPanel bottom = new JPanel();
-        bottom.setOpaque(false);
-        bottom.setLayout(new BoxLayout(bottom, BoxLayout.Y_AXIS));
-        JCheckBox block = new JCheckBox("Also block " + info.name, true);
-        block.setFont(UiFonts.subtext(16f));
-        block.setForeground(INK);
-        block.setOpaque(false);
-        block.setFocusPainted(false);
-        block.setIcon(box(false));
-        block.setSelectedIcon(box(true));
-        block.setIconTextGap(10);
-        block.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-        block.setAlignmentX(0.5f);
-        JLabel blockNote = new JLabel("You won't see their chat or be matched with them again.");
-        blockNote.setFont(UiFonts.subtext(13f));
-        blockNote.setForeground(MUTED);
-        blockNote.setAlignmentX(0.5f);
-        JLabel evidence = new JLabel("The moves and chat from this game are sent with your report.");
-        evidence.setFont(UiFonts.subtext(13f));
-        evidence.setForeground(MUTED);
-        evidence.setAlignmentX(0.5f);
-        bottom.add(block);
-        bottom.add(blockNote);
-        bottom.add(Box.createVerticalStrut(6));
-        bottom.add(evidence);
-        bottom.add(Box.createVerticalStrut(14));
-        JPanel row = new JPanel(new GridLayout(1, 2, 12, 0));
-        row.setOpaque(false);
-        PlayerCard.CardButton cancel = new PlayerCard.CardButton("Cancel", false);
+        // also block them (on to start with)
+        AcctKit.Switch block = new AcctKit.Switch(true);
+        JPanel blockRow = AcctKit.clear(new BorderLayout(AcctKit.s(12), 0));
+        Box bt = Box.createVerticalBox();
+        JLabel b1 = new JLabel("Also block them");
+        b1.setFont(AcctKit.ui(15, 600));
+        b1.setForeground(AcctKit.INK);
+        JLabel b2 = new JLabel("You won't see their chat or be matched with them again.");
+        b2.setFont(AcctKit.ui(13, 400));
+        b2.setForeground(AcctKit.MUTED);
+        bt.add(b1);
+        bt.add(b2);
+        blockRow.add(bt, BorderLayout.CENTER);
+        JPanel sw = AcctKit.clear(new GridBagLayout());
+        sw.add(block);
+        blockRow.add(sw, BorderLayout.EAST);
+        body.add(AcctKit.row(blockRow));
+        body.add(AcctKit.gapV(10));
+        AcctKit.Note evidence = new AcctKit.Note();
+        evidence.show(AcctKit.Note.Kind.MUTED, "The moves and chat from your latest game are sent with your report.");
+        body.add(evidence);
+        body.add(AcctKit.gapV(16));
+
+        AcctKit.KButton cancel = new AcctKit.KButton("Cancel", AcctKit.Look.SECONDARY);
         cancel.addActionListener(e -> d.dispose());
-        row.add(cancel);
-        row.add(send);
-        row.setAlignmentX(0.5f);
-        bottom.add(row);
-        c.add(bottom, BorderLayout.SOUTH);
+        body.add(AcctKit.row(AcctKit.pair(cancel, send), AcctKit.s(52)));
 
         send.addActionListener(e -> {
             if (chosen[0] == null || !send.isEnabled()) return;
             send.setEnabled(false);
-            send.setText("Sending...");
+            send.setText("Sending\u2026");
             String reason = chosen[0];
             String text = note.getText();
-            boolean alsoBlock = block.isSelected();
+            boolean alsoBlock = block.isOn();
             new SwingWorker<String, Void>() {
                 @Override protected String doInBackground() {
                     try {
@@ -181,22 +193,22 @@ final class ReportDialog {
                                 "We'll look at the game and the chat. If they broke the rules, they lose access to online play."
                                         + (alsoBlock ? " You've also blocked them." : ""));
                     } else {
-                        send.setText("Report");
+                        send.setText("Send report");
                         send.setEnabled(true);
-                        evidence.setForeground(UiTheme.c(196, 64, 54));
-                        evidence.setText(problem);
+                        evidence.show(AcctKit.Note.Kind.ERROR, problem);
                     }
                 }
             }.execute();
         });
 
-        d.setContentPane(c);
-        c.setPreferredSize(new Dimension(500, c.getPreferredSize().height));
-        d.pack();
-        try { d.setShape(new RoundRectangle2D.Float(0, 0, d.getWidth(), d.getHeight(), 22, 22)); } catch (Exception ignored) { }
+        AcctKit.Cover cover = new AcctKit.Cover("Report", AcctKit.BANNER_RED, AcctKit.s(84));
+        cover.addRight(AcctKit.Ico.X, "Close", d::dispose);
+        BufferedImage face = info.anonymous || info.picture == null ? null : info.picture.get();
+        AcctKit.Pic pic = new AcctKit.Pic(face, info.anonymous ? "?" : info.name, AcctKit.s(72), AcctKit.s(4));
+        d.setContentPane(new AcctKit.Shell(AcctKit.s(780), cover, body, pic, AcctKit.s(28), AcctKit.s(44)));
+        AcctKit.escCloses(d);
+        AcctKit.fit(d);
         d.setLocationRelativeTo(owner);
-        d.getRootPane().registerKeyboardAction(e -> d.dispose(),
-                KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0), JComponent.WHEN_IN_FOCUSED_WINDOW);
         d.setVisible(true);
     }
 

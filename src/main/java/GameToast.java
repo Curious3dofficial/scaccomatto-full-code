@@ -27,6 +27,7 @@ final class GameToast extends JComponent {
     private long start;
     private Timer timer;
     private JWindow win;
+    private float lift;
 
     /**
      * Shows a note over the window holding {@code anchor}.
@@ -88,7 +89,10 @@ final class GameToast extends JComponent {
             Point p = root.getLocationOnScreen();
             win.setLocation(p.x + root.getWidth() - w - MARGIN + SHADOW, p.y + root.getHeight() - h - MARGIN + SHADOW);
         } else if (getParent() != null) {
-            setBounds(getParent().getWidth() - w - MARGIN + SHADOW, getParent().getHeight() - h - MARGIN + SHADOW, w, h);
+            // above the "Game scheduled" note when it's there (glides up, and back down)
+            lift += (ChallengeUi.ScheduleToast.occupiedHeight() - lift) * 0.22f;
+            setBounds(getParent().getWidth() - w - MARGIN + SHADOW,
+                    getParent().getHeight() - h - MARGIN + SHADOW - Math.round(lift), w, h);
         }
     }
 

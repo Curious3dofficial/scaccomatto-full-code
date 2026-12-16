@@ -328,6 +328,16 @@ abstract class ChessGameResults extends ChessGameOnline {
 
     void recordRatingResult(String result) {
         if (ratingResultRecorded || result == null || result.isBlank()) return;
+        // the real result replaces the "loss if you quit" note
+        if (ratedCode != null && !spectateMode) {
+            RatedGuard.result(ratedCode, result);
+            if (networkManager == null) {
+                // the link's already gone (e.g. the opponent left): send it on its own
+                ratingResultRecorded = true;
+                RatedGuard.sendLeftovers();
+                return;
+            }
+        }
         // rating only moves in Quick Match games over the internet between two accounts --
         // never against bots, and never in a game with a code
         if (spectateMode || !onlineMode || isBotGame) return;
@@ -357,6 +367,7 @@ abstract class ChessGameResults extends ChessGameOnline {
             protected void done() {
                 try {
                     AccountApiClient.RatingUpdate update = get();
+                    if (ratedCode != null) RatedGuard.settled(ratedCode);   // counted: no note left
                     AccountSession.updateProfile(update.profile());
                     lastRatingUpdate = update;
                     if (openResultWindow != null) openResultWindow.setRating(update.newRating(), update.ratingDelta());
@@ -396,6 +407,12 @@ abstract class ChessGameResults extends ChessGameOnline {
             String t = title == null ? "" : title.trim().toLowerCase();
             String m = message == null ? "" : message.trim();
             String ml = m.toLowerCase();
+            // the game-over sound, as the game ends (checkmate already played it right after
+            // the mating move; Three-check and an Atomic king going up have their own bang)
+            if (!t.contains("checkmate") && !t.contains("three")
+                    && !(t.contains("king") && !t.contains("hill") && board != null && board.isAtomicMode())) {
+                SoundManager.playSound(SoundManager.SoundType.GAME_END);
+            }
             GameDialogs.Result r = new GameDialogs.Result();
             r.whiteWon = winnerFromMessage(title, message);
             if (onlineMode && !spectateMode && !matchScoreRecorded) {

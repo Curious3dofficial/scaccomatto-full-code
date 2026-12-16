@@ -1217,37 +1217,7 @@ public class SettingsPanel extends JPanel {
      */
     private void showHotkeysPopup() {
         Window owner = SwingUtilities.getWindowAncestor(this);
-        JDialog dialog = new BigPopup.InDialog(owner, "Keyboard shortcuts", Dialog.ModalityType.APPLICATION_MODAL);
-        dialog.setUndecorated(true);
-
-        JPanel content = new JPanel(new BorderLayout(0, k(22))) {
-            @Override protected void paintComponent(Graphics g) {
-                Graphics2D g2 = AnalysisTheme.smooth(g);
-                g2.setColor(AnalysisTheme.CARD);
-                g2.fillRect(0, 0, getWidth(), getHeight());
-                g2.setColor(GROUP_EDGE);
-                g2.setStroke(new BasicStroke(2f));
-                g2.drawRoundRect(1, 1, getWidth() - 3, getHeight() - 3, k(36), k(36));
-                g2.dispose();
-            }
-        };
-        content.setOpaque(true);
-        content.setBorder(BorderFactory.createEmptyBorder(k(36), k(44), k(34), k(44)));
-
-        JPanel head = new JPanel();
-        head.setOpaque(false);
-        head.setLayout(new BoxLayout(head, BoxLayout.Y_AXIS));
-        JLabel title = AnalysisTheme.title("KEYBOARD SHORTCUTS", k(40f));
-        title.setAlignmentX(LEFT_ALIGNMENT);
-        JLabel sub = new JLabel("Work anywhere on the game screen");
-        sub.setFont(AnalysisTheme.medium(k(19f)));
-        sub.setForeground(BODY);
-        sub.setAlignmentX(LEFT_ALIGNMENT);
-        head.add(title);
-        head.add(Box.createVerticalStrut(k(4)));
-        head.add(sub);
-        content.add(head, BorderLayout.NORTH);
-
+        BigPopup.InDialog dialog = PopKit.dialog(owner, "Keyboard shortcuts");
         String[][] hotkeys = {
             {"Start game", "Enter"},
             {"Reset board", "Ctrl", "R"},
@@ -1256,14 +1226,14 @@ public class SettingsPanel extends JPanel {
             {"Auto-flip on / off", "Ctrl", "Shift", "F"},
             {"Coordinates on / off", "Ctrl", "C"},
             {"Animation speed", "Ctrl", "Shift", "A"},
-            {"Open settings", "Shift", "↓"},
-            {"Back to the game", "Shift", "↑"},
+            {"Open settings", "Shift", "\u2193"},
+            {"Back to the game", "Shift", "\u2191"},
             {"Cancel selection", "Esc"},
             {"Mute / unmute", "M"},
             {"Volume up / down", "Hold M", "\u2191 \u2193"},
         };
-        // two columns side by side (one long list left wide empty margins)
-        JPanel table = new JPanel(new GridLayout(1, 2, k(18), 0));
+        // two lists side by side (one long list would be too tall)
+        JPanel table = new JPanel(new GridLayout(1, 2, PopKit.u(14), 0));
         table.setOpaque(false);
         int half = (hotkeys.length + 1) / 2;
         for (int col = 0; col < 2; col++) {
@@ -1271,67 +1241,19 @@ public class SettingsPanel extends JPanel {
             list.setOpaque(false);
             list.setLayout(new BoxLayout(list, BoxLayout.Y_AXIS));
             int from = col * half, to = Math.min(hotkeys.length, from + half);
-            for (int i = from; i < to; i++) list.add(hotkeyRow(hotkeys[i], i == to - 1));
-            list.add(Box.createVerticalGlue());
-            JPanel card = new JPanel(new BorderLayout()) {
-                @Override protected void paintComponent(Graphics g) {
-                    Graphics2D g2 = AnalysisTheme.smooth(g);
-                    g2.setColor(GROUP);
-                    g2.fillRoundRect(0, 0, getWidth() - 1, getHeight() - 1, k(18), k(18));
-                    g2.setColor(GROUP_EDGE);
-                    g2.drawRoundRect(0, 0, getWidth() - 1, getHeight() - 1, k(18), k(18));
-                    g2.dispose();
-                }
-            };
-            card.setOpaque(false);
-            card.add(list);
-            table.add(card);
+            for (int i = from; i < to; i++) {
+                String[] spec = hotkeys[i];
+                // rows ripple in top to bottom, both lists together
+                list.add(((PopKit.Row) PopKit.wellRow(spec[0], PopKit.keys(java.util.Arrays.copyOfRange(spec, 1, spec.length)), i == from))
+                        .appear(60 + (i - from) * 45));
+            }
+            table.add(PopKit.well(list));
         }
-        content.add(table, BorderLayout.CENTER);
-
-        AnalysisTheme.Button done = new AnalysisTheme.Button("DONE", AnalysisTheme.Kind.PRIMARY, dialog::dispose);
-        done.setFont(AnalysisTheme.display(k(25f)));
-        done.setPreferredSize(new Dimension(k(260), k(66)));
-        JPanel footer = new JPanel(new FlowLayout(FlowLayout.CENTER, 0, 0));
-        footer.setOpaque(false);
-        footer.add(done);
-        content.add(footer, BorderLayout.SOUTH);
-
-        dialog.getRootPane().registerKeyboardAction(e -> dialog.dispose(),
-                KeyStroke.getKeyStroke(java.awt.event.KeyEvent.VK_ESCAPE, 0), JComponent.WHEN_IN_FOCUSED_WINDOW);
-        dialog.setContentPane(content);
-        dialog.pack();
-        // as wide as most of the popup card (it's 16:9, so it has width to spare)
-        Rectangle scr0 = owner != null && owner.getGraphicsConfiguration() != null
-                ? owner.getGraphicsConfiguration().getBounds() : new Rectangle(Toolkit.getDefaultToolkit().getScreenSize());
-        dialog.setSize(Math.max(dialog.getWidth(), Math.round(scr0.width * 0.64f)), dialog.getHeight());
-        try {
-            dialog.setShape(new RoundRectangle2D.Float(0, 0, dialog.getWidth(), dialog.getHeight(), k(36), k(36)));
-        } catch (Exception ignored) {
-        }
-        Rectangle screen = owner != null && owner.getGraphicsConfiguration() != null
-                ? owner.getGraphicsConfiguration().getBounds()
-                : new Rectangle(Toolkit.getDefaultToolkit().getScreenSize());
-        dialog.setLocation(screen.x + (screen.width - dialog.getWidth()) / 2,
-                screen.y + (screen.height - dialog.getHeight()) / 2);
-        // fade the window in where the system allows it
-        boolean fades = false;
-        try {
-            dialog.setOpacity(0f);
-            fades = true;
-        } catch (Exception ignored) {
-        }
-        if (fades) {
-            long start = System.nanoTime();
-            Timer fade = AnimationTiming.createUiTimer(null);
-            fade.addActionListener(e -> {
-                float t = AnimationTiming.progress(start, 180f);
-                try { dialog.setOpacity(1f - (float) Math.pow(1f - t, 2)); } catch (Exception ignored) { }
-                if (t >= 1f) fade.stop();
-            });
-            fade.start();
-        }
-        dialog.setVisible(true);
+        table.putClientProperty(PopKit.OWN_INTRO, Boolean.TRUE);
+        PopKit.Frame frame = new PopKit.Frame(PopKit.u(760), PopKit.Glyph.KEY, null, "Keyboard shortcuts",
+                "They work anywhere on the game screen.", table,
+                PopKit.row(PopKit.gold("Done", dialog::dispose)), dialog::dispose);
+        PopKit.show(dialog, frame, owner);
     }
 
     /** "Flip board .......... [Ctrl] + [F]" */

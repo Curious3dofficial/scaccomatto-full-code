@@ -141,6 +141,7 @@ final class AppMenu extends JComponent {
         layers.moveToFront(menu);
         open = menu;
         menu.install();
+        menu.freeze();                       // its opening frames are two quick pictures
         menu.animFrom = System.nanoTime();
         menu.ticker.start();
         SoundManager.playExtraSound("tap.wav");
@@ -220,6 +221,7 @@ final class AppMenu extends JComponent {
         uninstall();
         if (open == this) open = null;
         if (now) { remove0(); return; }
+        freeze();
         animFrom = System.nanoTime();
         ticker.start();
     }
@@ -239,11 +241,12 @@ final class AppMenu extends JComponent {
         float t = (System.nanoTime() - animFrom) / 1e6f;
         boolean busy = false;
         if (closing) {
-            appear = Math.max(0f, 1f - t / 110f);
+            appear = Math.max(0f, 1f - t / CLOSE_MS);
             if (appear <= 0f) { remove0(); return; }
             busy = true;
         } else if (appear < 1f) {
-            appear = Math.min(1f, t / 150f);
+            appear = Math.min(1f, t / OPEN_MS);
+            if (appear >= 1f) unfreeze();
             busy = true;
         }
         for (int i = 0; i < hover.length; i++) {
@@ -308,8 +311,96 @@ final class AppMenu extends JComponent {
         return new Color(c.getRed(), c.getGreen(), c.getBlue(), Math.max(0, Math.min(255, a)));
     }
 
+    // ── quick, springy opening and closing ──────────────────────────────────
+    // While it opens or closes it shows two pictures: what's under it, and itself -- so each
+    // frame is two quick copies (the panel under it isn't redrawn every frame).
+    private static final float OPEN_MS = 300f, CLOSE_MS = 150f;
+    private java.awt.image.BufferedImage under, face;
+    private boolean drawingFace;
+
+    private void freeze() {
+        int w = Math.max(1, getWidth()), h = Math.max(1, getHeight());
+        try {
+            under = new java.awt.image.BufferedImage(w, h, java.awt.image.BufferedImage.TYPE_INT_RGB);
+            Graphics2D g = under.createGraphics();
+            Component[] kids = layers.getComponents();
+            for (int i = kids.length - 1; i >= 0; i--) {         // bottom first, everything under this
+                Component c = kids[i];
+                if (c == this || !c.isVisible() || layers.getLayer(c) >= LAYER) continue;
+                Rectangle r = c.getBounds().intersection(getBounds());
+                if (r.isEmpty()) continue;
+                Graphics2D cg = (Graphics2D) g.create();
+                cg.translate(c.getX() - getX(), c.getY() - getY());
+                cg.clipRect(r.x - c.getX(), r.y - c.getY(), r.width, r.height);
+                c.printAll(cg);
+                cg.dispose();
+            }
+            g.dispose();
+            face = new java.awt.image.BufferedImage(w, h, java.awt.image.BufferedImage.TYPE_INT_ARGB);
+            Graphics2D f = face.createGraphics();
+            drawingFace = true;
+            paintComponent(f);
+            drawingFace = false;
+            f.dispose();
+            setOpaque(true);
+        } catch (RuntimeException e) {
+            under = null;
+            face = null;
+            drawingFace = false;
+        }
+    }
+
+    private void unfreeze() {
+        under = null;
+        face = null;
+        setOpaque(false);
+    }
+
+    private static float backOut(float p, float c1) {
+        float c3 = c1 + 1f, q = p - 1f;
+        return 1f + c3 * q * q * q + c1 * q * q;
+    }
+
+    /** One frame of opening (pops out of its corner, overshooting a touch) or closing (zips back in). */
+    private void paintFrozen(Graphics2D g) {
+        g.drawImage(under, 0, 0, null);
+        float sc, a;
+        if (closing) {
+            float t = 1f - appear;
+            sc = 1f - 0.22f * t * t;
+            a = 1f - t * t;
+        } else {
+            sc = 0.6f + 0.4f * backOut(appear, 2.2f);
+            a = Math.min(1f, appear / 0.3f);
+        }
+        if (a <= 0f) return;
+        Rectangle c = card();
+        float ox = c.x + c.width * originX, oy = c.y + c.height * originY;
+        Graphics2D f = (Graphics2D) g.create();
+        f.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+        f.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER, a));
+        f.translate(ox, oy);
+        f.scale(sc, sc);
+        f.translate(-ox, -oy);
+        f.drawImage(face, 0, 0, null);
+        f.dispose();
+    }
+
     @Override
     protected void paintComponent(Graphics g0) {
+        if (!drawingFace && under != null && face != null) {
+            Graphics2D gf = (Graphics2D) g0.create();
+            paintFrozen(gf);
+            gf.dispose();
+            return;
+        }
+        float appearWas = appear;
+        boolean closingWas = closing;
+        if (drawingFace) { appear = 1f; closing = false; }
+        try { paintLive(g0); } finally { appear = appearWas; closing = closingWas; }
+    }
+
+    private void paintLive(Graphics g0) {
         Graphics2D g = (Graphics2D) g0.create();
         g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
         g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);

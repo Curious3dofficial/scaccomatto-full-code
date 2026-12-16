@@ -47,6 +47,15 @@ final class FirebaseLink {
 
     private static final String API_KEY;
     private static final String DATABASE_URL;
+    /**
+     * Where 6-digit email codes come from (the "Scaccomatto email codes" Google Apps Script,
+     * see Scaccomatto/tools/email-codes/SETUP.md), or null: then sign-ups get Firebase's
+     * own confirmation link instead. From firebase.properties (emailCodeUrl), or the
+     * address below.
+     */
+    static final String EMAIL_CODE_URL;
+    private static final String DEFAULT_EMAIL_CODE_URL =
+            "https://script.google.com/macros/s/AKfycbxpUxDfMk1veu3qV3uTlFGtD3tZmRyqwi9vbKtAN_9ATYjrjkh79hpw7tyjTJIkDjDCHQ/exec";
     /** Google sign-in for desktop apps (Google Cloud > Credentials > Desktop app); null if not set. */
     static final String GOOGLE_CLIENT_ID;
     static final String GOOGLE_CLIENT_SECRET;
@@ -80,6 +89,24 @@ final class FirebaseLink {
         boolean g = ok && gid.endsWith(".apps.googleusercontent.com") && !gsec.isEmpty() && !gsec.startsWith("PASTE");
         GOOGLE_CLIENT_ID = g ? gid : null;
         GOOGLE_CLIENT_SECRET = g ? gsec : null;
+        String codes = p.getProperty("emailCodeUrl", DEFAULT_EMAIL_CODE_URL).trim();
+        EMAIL_CODE_URL = ok && codes.startsWith("https://") ? codes : null;
+    }
+
+    /** True when sign-ups are confirmed with a 6-digit code from email (instead of a link). */
+    static boolean emailCodesOn() { return EMAIL_CODE_URL != null; }
+
+    /**
+     * Asks the email-code service: {"action": "send"|"verify", "idToken": ..., "code": ...}.
+     * Its answer is {"ok": true} or {"ok": false, "error": "a sentence for the player"}.
+     */
+    static Map<String, Object> emailCode(Map<String, ?> body) throws IOException {
+        if (EMAIL_CODE_URL == null) throw new IOException("Email codes aren't set up in this build.");
+        // a long wait: the free email service can take 10-20 seconds to wake up and send, and
+        // giving up early used to make the game send a link too (two emails, no code screen)
+        return asMap(send(HttpRequest.newBuilder(URI.create(EMAIL_CODE_URL)).timeout(Duration.ofSeconds(45))
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(Json.write(body))).build()));
     }
 
     /** True when the app was built with Firebase settings, so internet play can be tried. */
@@ -90,17 +117,20 @@ final class FirebaseLink {
             .followRedirects(HttpClient.Redirect.NORMAL)
             .build();
 
-    // ── signing in as a guest ───────────────────────────────────────────────
+    // ── signing in ──────────────────────────────────────────────────────────
 
-    private static final Preferences PREFS = Preferences.userNodeForPackage(FirebaseLink.class).node("online");
-    private static String idToken;
-    private static String uid;
-    private static long tokenExpiresAt;
+    // Old versions saved an anonymous guest sign-in here. Guests are gone, so forget it.
+    static {
+        try {
+            Preferences old = Preferences.userNodeForPackage(FirebaseLink.class).node("online");
+            if (old.get("refreshToken", null) != null) { old.remove("refreshToken"); old.flush(); }
+        } catch (Exception ignored) { }
+    }
     /** Server clock minus our clock, in ms (so "how old is this lobby" works on any PC). */
     private static volatile long serverOffsetMs;
     private static volatile boolean offsetKnown;
 
-    // Signed in to an account: these replace the anonymous guest until signing out.
+    // The signed-in account (all null while signed out).
     private static String accountUid;
     private static String accountToken;
     private static String accountRefresh;
@@ -115,7 +145,7 @@ final class FirebaseLink {
         accountExpiresAt = System.currentTimeMillis() + Math.max(60, expiresInSeconds) * 1000;
     }
 
-    /** Signed out: back to the anonymous guest. */
+    /** Signed out: stop talking to Firebase as that account. */
     static synchronized void useGuest() {
         accountUid = null;
         accountToken = null;
@@ -125,21 +155,24 @@ final class FirebaseLink {
     /** The signed-in account's refresh token ("keep me signed in"), or null. */
     static synchronized String accountRefreshToken() { return accountRefresh; }
 
-    /** Reads a spot as the current player; null if it's empty or not readable. */
+    /** Reads a spot anyone may read; null if it's empty or can't be read. */
     static Object getPublicOrNull(String path) {
-        try { return get(path); } catch (IOException e) { return null; }
+        try { return getPublic(path); } catch (IOException e) { return null; }
     }
 
-    /** True while signed in to an account (not just the anonymous guest). */
+    /** True while signed in to an account. */
     static synchronized boolean signedInToAccount() { return accountUid != null; }
 
-    /** The id we play under: the account's, or the anonymous guest's (signing in first if needed). */
+    /** The signed-in account's id without going online (null while signed out). */
+    static synchronized String accountId() { return accountUid; }
+
+    /** The signed-in account's id (throws while signed out). */
     static synchronized String uid() throws IOException {
         token();
-        return accountUid != null ? accountUid : uid;
+        return accountUid;
     }
 
-    /** A valid sign-in token, refreshing or signing in again when needed. */
+    /** A valid sign-in token for the signed-in account, refreshing it when needed. */
     static synchronized String token() throws IOException {
         if (!configured()) throw new IOException("Internet play isn't set up in this build.");
         long now = System.currentTimeMillis();
@@ -152,25 +185,8 @@ final class FirebaseLink {
             accountExpiresAt = now + num(r.get("expires_in"), 3600) * 1000;
             return accountToken;
         }
-        if (idToken != null && now < tokenExpiresAt - 120_000) return idToken;
-        String refresh = PREFS.get("refreshToken", null);
-        if (refresh != null) {
-            try {
-                Map<String, Object> r = asMap(postForm(TOKEN_BASE + "/v1/token?key=" + API_KEY,
-                        "grant_type=refresh_token&refresh_token=" + enc(refresh)));
-                adopt(str(r.get("id_token")), str(r.get("refresh_token")), str(r.get("user_id")),
-                        str(r.get("expires_in")));
-                return idToken;
-            } catch (FirebaseException e) {
-                // The old guest was cleaned up (or the token is no good): make a new one.
-                PREFS.remove("refreshToken");
-            }
-        }
-        Map<String, Object> r = asMap(postJson(AUTH_BASE + "/v1/accounts:signUp?key=" + API_KEY,
-                "{\"returnSecureToken\":true}"));
-        adopt(str(r.get("idToken")), str(r.get("refreshToken")), str(r.get("localId")),
-                str(r.get("expiresIn")));
-        return idToken;
+        // No guest accounts any more: everything that talks to Firebase needs a real account.
+        throw new IOException("Please sign in first.");
     }
 
     /** Swaps a refresh token for a fresh sign-in token: {id_token, refresh_token, user_id, expires_in}. */
@@ -197,18 +213,6 @@ final class FirebaseLink {
                 .timeout(Duration.ofSeconds(8)).GET().build());
     }
 
-    private static void adopt(String token, String refresh, String userId, String expiresIn) throws IOException {
-        if (token == null || userId == null) throw new IOException("Firebase sign-in gave no token.");
-        idToken = token;
-        uid = userId;
-        long secs = 3600;
-        try { secs = Long.parseLong(expiresIn); } catch (Exception ignored) { }
-        tokenExpiresAt = System.currentTimeMillis() + secs * 1000;
-        if (refresh != null) {
-            PREFS.put("refreshToken", refresh);
-            try { PREFS.flush(); } catch (Exception ignored) { }
-        }
-    }
 
     /** The server's idea of "now", in ms. */
     /** Whether the database's clock has been read (see {@link #serverNow()}). */
@@ -218,7 +222,7 @@ final class FirebaseLink {
     }
 
     static long serverNow() {
-        if (!offsetKnown) {
+        if (!offsetKnown && signedInToAccount()) {
             try {
                 long before = System.currentTimeMillis();
                 Object v = put("presence/" + uid(), SERVER_TIME);
@@ -334,7 +338,7 @@ final class FirebaseLink {
                                     onChange.accept(p == null ? "/" : p, d);
                                 }
                             } else if ("auth_revoked".equals(event)) {
-                                synchronized (FirebaseLink.class) { idToken = null; }
+                                synchronized (FirebaseLink.class) { accountToken = null; }
                                 again = true;
                                 break;
                             } else if ("cancel".equals(event)) {

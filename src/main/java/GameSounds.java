@@ -14,6 +14,8 @@ final class GameSounds implements Consumer<GameEvent> {
     private static final String THIRD_CHECK_FUSE = "fuse.wav";
     private static final String THIRD_CHECK_KING = "king_shatter.wav";
     static final int THIRD_CHECK_EXPLOSION_DELAY_MS = 2250;   // the crash lands as the king shatters
+    /** Checkmate: how long after the check sound the game-over sound comes. */
+    private static final int CHECKMATE_END_DELAY_MS = 220;
 
     private SoundManager.SoundHandle checkmateSound;
 
@@ -47,9 +49,9 @@ final class GameSounds implements Consumer<GameEvent> {
                 later(THIRD_CHECK_EXPLOSION_DELAY_MS, () -> SoundManager.playExtraSound(THIRD_CHECK_KING));
                 break;
             case CHECKMATE:
-                checkmateSound = SoundManager.playSound(e.whiteWon
-                        ? SoundManager.SoundType.CHECKMATE_WHITE
-                        : SoundManager.SoundType.CHECKMATE_BLACK);
+                // the mating move has just made its check sound; the game-over sound
+                // follows right behind it: "check -- game over"
+                later(CHECKMATE_END_DELAY_MS, () -> SoundManager.playSound(SoundManager.SoundType.GAME_END));
                 break;
             default:
                 break;

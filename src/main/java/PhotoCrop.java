@@ -10,7 +10,8 @@ import java.awt.image.BufferedImage;
 /**
  * "Crop picture" for a player's avatar (two players on one board): the chosen picture in
  * a square with a rounded-square frame -- drag to move it, scroll or slide to zoom -- then Save.
- * Same idea as the account's Crop photo, in the game screens' dark colours.
+ * Same idea as the account's Crop photo, in the redesigned panels' look ({@link PopKit}).
+ * (The full version's own copy: the free version keeps the one in shared/.)
  */
 final class PhotoCrop {
     private PhotoCrop() { }
@@ -21,37 +22,8 @@ final class PhotoCrop {
     static BufferedImage open(Window owner, BufferedImage img) {
         result = null;
         if (img == null) return null;
-        JDialog d = new JDialog(BigPopup.realOwner(owner), "Crop picture", Dialog.ModalityType.APPLICATION_MODAL);
-        d.setUndecorated(true);
-
-        JPanel card = new JPanel(new BorderLayout(0, 22)) {
-            @Override protected void paintComponent(Graphics g) {
-                Graphics2D g2 = AnalysisTheme.smooth(g);
-                g2.setColor(AnalysisTheme.CARD);
-                g2.fillRect(0, 0, getWidth(), getHeight());
-                g2.setColor(AnalysisTheme.CARD_BORDER);
-                g2.setStroke(new BasicStroke(2f));
-                g2.drawRoundRect(1, 1, getWidth() - 3, getHeight() - 3, 40, 40);
-                g2.dispose();
-            }
-        };
-        card.setOpaque(true);
-        card.setBorder(BorderFactory.createEmptyBorder(34, 44, 36, 44));
-
-        JPanel head = new JPanel(new BorderLayout());
-        head.setOpaque(false);
-        JLabel title = new JLabel("CROP PICTURE");
-        title.setFont(AnalysisTheme.display(36f));
-        title.setForeground(AnalysisTheme.TEXT_DARK);
-        head.add(title, BorderLayout.WEST);
-        AnalysisTheme.CloseButton close = new AnalysisTheme.CloseButton("Cancel", d::dispose);
-        JPanel closeWrap = new JPanel(new GridBagLayout());
-        closeWrap.setOpaque(false);
-        closeWrap.add(close);
-        head.add(closeWrap, BorderLayout.EAST);
-        card.add(head, BorderLayout.NORTH);
-
-        CropView view = new CropView(img, 440);
+        BigPopup.InDialog d = PopKit.dialog(owner, "Crop picture");
+        CropView view = new CropView(img, PopKit.u(330));
         ZoomSlider slider = new ZoomSlider(view);
         view.onZoomChanged = slider::repaint;
         JPanel middle = new JPanel();
@@ -59,43 +31,19 @@ final class PhotoCrop {
         middle.setLayout(new BoxLayout(middle, BoxLayout.Y_AXIS));
         view.setAlignmentX(Component.CENTER_ALIGNMENT);
         middle.add(view);
-        middle.add(Box.createVerticalStrut(18));
+        middle.add(Box.createVerticalStrut(PopKit.u(14)));
         slider.setAlignmentX(Component.CENTER_ALIGNMENT);
         middle.add(slider);
-        middle.add(Box.createVerticalStrut(10));
-        JLabel hint = new JLabel("Drag to move  ·  Scroll or slide to zoom");
-        hint.setFont(AnalysisTheme.medium(16f));
-        hint.setForeground(AnalysisTheme.TEXT_MUTED);
-        hint.setAlignmentX(Component.CENTER_ALIGNMENT);
-        middle.add(hint);
-        card.add(middle, BorderLayout.CENTER);
-
-        JPanel actions = new JPanel(new GridLayout(1, 2, 14, 0));
-        actions.setOpaque(false);
-        actions.setPreferredSize(new Dimension(440, 64));
-        AnalysisTheme.Button cancel = new AnalysisTheme.Button("CANCEL", AnalysisTheme.Kind.MUTED, d::dispose);
-        AnalysisTheme.Button save = new AnalysisTheme.Button("SAVE", AnalysisTheme.Kind.SUCCESS, () -> {
+        Runnable save = () -> {
             result = view.crop(512);
             d.dispose();
-        });
-        cancel.setFont(AnalysisTheme.display(24f));
-        save.setFont(AnalysisTheme.display(24f));
-        actions.add(cancel);
-        actions.add(save);
-        card.add(actions, BorderLayout.SOUTH);
-
-        d.getRootPane().registerKeyboardAction(e -> d.dispose(),
-                KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0), JComponent.WHEN_IN_FOCUSED_WINDOW);
-        d.getRootPane().registerKeyboardAction(e -> { result = view.crop(512); d.dispose(); },
+        };
+        d.getRootPane().registerKeyboardAction(e -> save.run(),
                 KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0), JComponent.WHEN_IN_FOCUSED_WINDOW);
-        d.setContentPane(card);
-        d.pack();
-        try {
-            d.setShape(new RoundRectangle2D.Float(0, 0, d.getWidth(), d.getHeight(), 40, 40));
-        } catch (Exception ignored) {
-        }
-        d.setLocationRelativeTo(owner);
-        d.setVisible(true);
+        PopKit.TabFrame frame = new PopKit.TabFrame(PopKit.u(440), PopKit.Glyph.CROP, "Crop picture",
+                "Drag to move it. Scroll or slide to zoom.", middle,
+                PopKit.stack(PopKit.purple("Save", save), PopKit.dark("Cancel", d::dispose)), d::dispose);
+        PopKit.show(d, frame, owner);
         return result;
     }
 
@@ -163,13 +111,18 @@ final class PhotoCrop {
             cy = Math.max(half, Math.min(img.getHeight() - half, cy));
         }
 
+        /** After the panel lands: the picture fades in, then its frame draws itself on. */
+        private final PopKit.Intro intro = new PopKit.Intro(this, 1000);
+
         @Override
         protected void paintComponent(Graphics g0) {
+            float ms = intro.ms();
             Graphics2D g = AnalysisTheme.smooth(g0);
             g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
             int w = getWidth();
             int h = getHeight();
             RoundRectangle2D frame = new RoundRectangle2D.Float(0, 0, w, h, 24, 24);
+            float picIn = PopKit.clamp((ms - 40f) / 380f), frameIn = PopKit.out(PopKit.clamp((ms - 260f) / 420f));
             g.setColor(AnalysisTheme.SOFT);
             g.fill(frame);
             Graphics2D gi = (Graphics2D) g.create();
@@ -177,6 +130,10 @@ final class PhotoCrop {
             float sc = scale();
             float dx = w / 2f - cx * sc;
             float dy = h / 2f - cy * sc;
+            gi.setComposite(AlphaComposite.SrcOver.derive(picIn));
+            gi.setColor(Color.WHITE);    // see-through pictures sit on white, the same as they're saved
+            gi.fillRect(Math.round(dx), Math.round(dy),
+                    Math.round(img.getWidth() * sc), Math.round(img.getHeight() * sc));
             gi.drawImage(img, Math.round(dx), Math.round(dy),
                     Math.round(img.getWidth() * sc), Math.round(img.getHeight() * sc), null);
             // darken everything outside the circle
@@ -189,9 +146,37 @@ final class PhotoCrop {
             outside.subtract(new java.awt.geom.Area(window));
             gi.setColor(new Color(0, 0, 0, 150));
             gi.fill(outside);
-            gi.setColor(Color.WHITE);
-            gi.setStroke(new BasicStroke(3f));
-            gi.draw(window);
+            if (frameIn > 0f) {
+                // the frame draws itself on, around from the top
+                gi.setComposite(AlphaComposite.SrcOver);
+                gi.setColor(Color.WHITE);
+                gi.setStroke(new BasicStroke(3f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                java.awt.geom.PathIterator it = window.getPathIterator(null, 0.5);
+                java.util.List<float[]> pts = new java.util.ArrayList<>();
+                float[] c = new float[6];
+                while (!it.isDone()) {
+                    int type = it.currentSegment(c);
+                    if (type != java.awt.geom.PathIterator.SEG_CLOSE) pts.add(new float[] {c[0], c[1]});
+                    it.next();
+                }
+                if (!pts.isEmpty()) pts.add(pts.get(0));
+                double total = 0;
+                for (int i = 1; i < pts.size(); i++) total += Math.hypot(pts.get(i)[0] - pts.get(i - 1)[0], pts.get(i)[1] - pts.get(i - 1)[1]);
+                double want = total * frameIn, done = 0;
+                java.awt.geom.Path2D path = new java.awt.geom.Path2D.Float();
+                path.moveTo(pts.get(0)[0], pts.get(0)[1]);
+                for (int i = 1; i < pts.size() && done < want; i++) {
+                    float[] a = pts.get(i - 1), b = pts.get(i);
+                    double seg = Math.hypot(b[0] - a[0], b[1] - a[1]);
+                    if (done + seg <= want) path.lineTo(b[0], b[1]);
+                    else {
+                        double f = (want - done) / seg;
+                        path.lineTo(a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f);
+                    }
+                    done += seg;
+                }
+                gi.draw(path);
+            }
             gi.dispose();
             g.dispose();
         }
@@ -203,8 +188,11 @@ final class PhotoCrop {
             float sx = cx - half;
             float sy = cy - half;
             float sw = half * 2f;
-            BufferedImage out = new BufferedImage(outSize, outSize, BufferedImage.TYPE_INT_ARGB);
+            // flat (no see-through parts): a transparent picture used to show up black on the board
+            BufferedImage out = new BufferedImage(outSize, outSize, BufferedImage.TYPE_INT_RGB);
             Graphics2D g = out.createGraphics();
+            g.setColor(Color.WHITE);
+            g.fillRect(0, 0, outSize, outSize);
             g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC);
             g.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY);
             g.drawImage(img, 0, 0, outSize, outSize,
@@ -220,17 +208,21 @@ final class PhotoCrop {
 
         ZoomSlider(CropView view) {
             this.view = view;
-            Dimension dim = new Dimension(440, 36);
+            Dimension dim = new Dimension(PopKit.u(330), PopKit.u(30));
             setPreferredSize(dim);
             setMaximumSize(dim);
             setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
             MouseAdapter m = new MouseAdapter() {
-                @Override public void mousePressed(MouseEvent e) { drag(e.getX()); }
+                @Override public void mousePressed(MouseEvent e) { drag(e.getX()); knob.to(1f, 120); }
                 @Override public void mouseDragged(MouseEvent e) { drag(e.getX()); }
+                @Override public void mouseReleased(MouseEvent e) { knob.to(0f, 380); }   // springs back with a wobble
             };
             addMouseListener(m);
             addMouseMotionListener(m);
         }
+
+        /** The knob grows while held, and springs back with a little wobble on release. */
+        private final AcctKit.Tween knob = new AcctKit.Tween(this).ease(p -> PopKit.back(p, 3f));
 
         private int trackX0() { return 34; }
         private int trackX1() { return getWidth() - 34; }
@@ -260,7 +252,7 @@ final class PhotoCrop {
             int kx = Math.round(x0 + (x1 - x0) * t);
             g.setColor(AnalysisTheme.GOLD);
             g.fillRoundRect(x0, cy - th / 2, Math.max(th, kx - x0), th, th, th);
-            int kd = 24;
+            int kd = Math.round(24 * (1f + 0.25f * knob.value()));
             g.setColor(Color.WHITE);
             g.fillOval(kx - kd / 2, cy - kd / 2, kd, kd);
             g.setColor(AnalysisTheme.GOLD);

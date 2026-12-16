@@ -476,12 +476,83 @@ public class SoundManager {
         for (Mixer.Info mi : AudioSystem.getMixerInfo()) {
             try {
                 if (mi.getName().startsWith("Port ")) continue;      // volume controls, not outputs
+                if (isSoundServer(mi)) continue;                     // that's what "System default" is
                 if (!AudioSystem.getMixer(mi).isLineSupported(new Line.Info(Clip.class))) continue;
                 if (!out.contains(mi.getName())) out.add(mi.getName());
             } catch (Exception ignored) {
             }
         }
         return out;
+    }
+
+    /** The computer's sound server ("default", "pulse", "alsa_playback..."): shown as System default. */
+    private static boolean isSoundServer(Mixer.Info mi) {
+        String n = mi.getName().toLowerCase(java.util.Locale.ROOT);
+        return n.startsWith("default") || n.startsWith("pulse") || n.startsWith("pipewire")
+                || n.startsWith("alsa_playback") || n.contains("[default]") || n.startsWith("sysdefault");
+    }
+
+    /**
+     * Names a person would recognise for each device in {@code devices}, in the same order:
+     * "Speakers or headphones", "Monitor or TV (HDMI 1)", "USB headset"... instead of the
+     * computer's own "NVidia [plughw:0,3]". The card goes in brackets only when two
+     * devices would otherwise read the same.
+     */
+    static java.util.List<String> outputDeviceLabels(java.util.List<String> devices) {
+        java.util.List<String[]> parts = new java.util.ArrayList<>();       // {kind, card}
+        for (String d : devices) parts.add(describe(d));
+        java.util.Map<String, Integer> kindCount = new java.util.HashMap<>();
+        for (String[] p : parts) kindCount.merge(p[0], 1, Integer::sum);
+        java.util.List<String> out = new java.util.ArrayList<>();
+        java.util.Map<String, Integer> seen = new java.util.HashMap<>();
+        for (String[] p : parts) {
+            String label = p[0];
+            if (kindCount.get(p[0]) > 1 && !p[1].isEmpty()) label += " (" + p[1] + ")";
+            int n = seen.merge(label, 1, Integer::sum);
+            if (n > 1) label += " " + n;
+            out.add(label);
+        }
+        return out;
+    }
+
+    /** {what it is, which card} for one device, from the computer's description of it. */
+    private static String[] describe(String name) {
+        if (SYSTEM_DEFAULT.equals(name)) return new String[] {SYSTEM_DEFAULT, ""};
+        Mixer.Info mi = mixerNamed(name);
+        String desc = mi == null ? "" : mi.getDescription();
+        // Linux: "Direct Audio Device: HDA NVidia, HDMI 0, HDMI 0" -> card, then device
+        String d = desc.replaceFirst("(?i)^direct audio device:\\s*", "");
+        String[] bits = d.split(",");
+        String card = bits.length > 0 ? bits[0].trim() : "";
+        String dev = bits.length > 1 ? bits[1].trim() : "";
+        String all = (name + " " + d).toLowerCase(java.util.Locale.ROOT);
+        String cardNice = niceCard(card.isEmpty() ? name.replaceAll("\\s*\\[.*$", "") : card);
+        String kind;
+        java.util.regex.Matcher hdmi = java.util.regex.Pattern.compile("(?i)(hdmi|displayport|dp)\\s*(\\d+)").matcher(dev);
+        if (all.contains("hdmi") || all.contains("displayport")) {
+            kind = hdmi.find() ? "Monitor or TV (HDMI " + (Integer.parseInt(hdmi.group(2)) + 1) + ")" : "Monitor or TV (HDMI)";
+        } else if (all.contains("usb")) {
+            kind = "USB headset or speakers";
+        } else if (all.contains("bluetooth") || all.contains("bluez")) {
+            kind = "Bluetooth earphones";
+        } else if (all.contains("spdif") || all.contains("iec958") || all.contains("digital")) {
+            kind = "Digital output (optical)";
+        } else if (all.contains("analog") || all.contains("alc") || all.contains("speaker") || all.contains("headphone")) {
+            kind = "Speakers or headphones";
+        } else {
+            kind = dev.isEmpty() ? cardNice : dev;
+        }
+        return new String[] {kind, cardNice};
+    }
+
+    /** "HDA NVidia" -> "NVIDIA graphics card", "HDA Intel PCH" -> "built-in"... */
+    private static String niceCard(String card) {
+        String c = card.toLowerCase(java.util.Locale.ROOT);
+        if (c.contains("nvidia")) return "NVIDIA graphics card";
+        if (c.matches(".*\\b(amd|ati|radeon)\\b.*")) return "AMD graphics card";
+        if (c.contains("intel") || c.contains("generic") || c.contains("pch")) return "built-in";
+        if (c.contains("usb")) return "USB";
+        return card.replaceFirst("(?i)^hda?-?(audio)?\\s*", "").trim();
     }
 
     /** The device picked in Settings (System default if it's gone). */

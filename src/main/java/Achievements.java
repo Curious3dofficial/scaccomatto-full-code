@@ -572,6 +572,7 @@ final class Achievements {
         private java.awt.image.BufferedImage picture;
         private static final float IN_MS = 560, HOLD_MS = 2800, OUT_MS = 460;
         private static final int CARD_W = 760, CARD_H = 168, TOP = 26, SHADOW = 16;
+        private float lift;
         /** Drawn at this size (the card is designed at 760 x 168): a compact corner toast. */
         private static final float K = 0.6f;
         private static final int RIGHT = 24;                 // gap to the window's right edge
@@ -639,7 +640,9 @@ final class Achievements {
             Container p = getParent();
             if (p == null) return;
             int w = pw(), h = ph();
-            int y = Math.round(TOP - SHADOW * K);
+            // under a friend's challenge card when one is showing (glides there, and back)
+            lift += (FriendsUi.occupiedTop() - lift) * 0.22f;
+            int y = Math.round(TOP - SHADOW * K + lift);
             int restX = p.getWidth() - w - RIGHT + Math.round(SHADOW * K);
             int x = Math.round(p.getWidth() + (restX - p.getWidth()) * shown());
             setBounds(x, y, w, h);

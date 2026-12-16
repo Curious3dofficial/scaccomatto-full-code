@@ -25,11 +25,15 @@ final class Friends {
         Double rating;
 
         boolean online, playing;
+        /** When they last had the game open (0 = not known). */
+        long lastSeen;
     }
 
     /** A friend request waiting for you. */
     static final class Request {
         String uid, name, username;
+        /** When it was sent (0 = not known). */
+        long at;
     }
 
     /** A game invitation from a friend. */
@@ -55,7 +59,7 @@ final class Friends {
      */
     static String addByUsername(String username) throws IOException {
         String u = username == null ? "" : username.trim().replaceFirst("^@", "").toLowerCase(Locale.ROOT);
-        if (!u.matches("[a-z0-9_]{3,20}")) return "Type their username, like @gary_99.";
+        if (!u.matches(AccountApiClient.USERNAME_RULE)) return "Type their username, like @gary_99.";
         Object who = FirebaseLink.get("usernames/" + u);
         if (!(who instanceof String)) return "There's no player called @" + u + ".";
         return add((String) who, "@" + u);
@@ -64,7 +68,7 @@ final class Friends {
     /** Blocks a player by their @username. Returns the line to show under the box. */
     static String blockByUsername(String username) throws IOException {
         String u = username == null ? "" : username.trim().replaceFirst("^@", "").toLowerCase(Locale.ROOT);
-        if (!u.matches("[a-z0-9_]{3,20}")) return "Type their username, like @gary_99.";
+        if (!u.matches(AccountApiClient.USERNAME_RULE)) return "Type their username, like @gary_99.";
         String me = me();
         Object who = FirebaseLink.get("usernames/" + u);
         if (!(who instanceof String)) return "There's no player called @" + u + ".";
@@ -82,8 +86,30 @@ final class Friends {
     }
 
     /** Friend request (or accept) by account id. */
+    private static final java.util.ArrayDeque<Long> REQUEST_TIMES = new java.util.ArrayDeque<>();
+
+    /** Muted, or friend requests paused: why not (else null). Too many at once counts as spam. */
+    private static String requestsBlocked() {
+        long until = Math.max(Sanctions.chatMutedUntil(), Sanctions.requestsBlockedUntil());
+        if (until > 0) return "You can't send friend requests or challenges right now ("
+                + (until >= Sanctions.PERMANENT ? "permanently" : Sanctions.timeLeft(until) + " left") + ").";
+        long now = System.currentTimeMillis();
+        synchronized (REQUEST_TIMES) {
+            while (!REQUEST_TIMES.isEmpty() && now - REQUEST_TIMES.peekFirst() > 60_000) REQUEST_TIMES.removeFirst();
+            REQUEST_TIMES.addLast(now);
+            if (REQUEST_TIMES.size() > 10) {
+                REQUEST_TIMES.clear();
+                Sanctions.punishMyself(Offense.REQUESTS);
+                return "That's a lot of requests at once, so friend requests are paused for a while.";
+            }
+        }
+        return null;
+    }
+
     static String add(String uid, String shownName) throws IOException {
         String me = me();
+        String blocked = requestsBlocked();
+        if (blocked != null) return blocked;
         if (uid.equals(me)) return "That's you!";
         if (Moderation.isBlocked(uid)) return "You've blocked " + shownName + ". Unblock them in the Blocked tab first.";
         if (isFriend(uid)) return "You're already friends with " + shownName + ".";
@@ -102,6 +128,19 @@ final class Friends {
             if (e.permissionDenied()) return "Couldn't send a request to " + shownName + ".";
             throw e;
         }
+        String theirUsername = "";
+        try {
+            Object u = FirebaseLink.get("players/" + uid + "/username");
+            if (u instanceof String) theirUsername = (String) u;
+        } catch (Exception ignored) {
+        }
+        String theirName = shownName;
+        try {
+            Object n = FirebaseLink.get("players/" + uid + "/name");
+            if (n instanceof String && !((String) n).isBlank()) theirName = (String) n;
+        } catch (Exception ignored) {
+        }
+        rememberSent(me, uid, theirName, theirUsername);
         return "Friend request sent to " + shownName + ".";
     }
 
@@ -117,6 +156,7 @@ final class Friends {
             r.uid = e.getKey();
             r.name = String.valueOf(m.getOrDefault("name", "Player"));
             r.username = String.valueOf(m.getOrDefault("username", ""));
+            r.at = FirebaseLink.num(m.get("at"), 0);
             out.add(r);
         }
         return out;
@@ -129,6 +169,7 @@ final class Friends {
         both.put("friends/" + uid + "/" + me, true);
         both.put("friendRequests/" + me + "/" + uid, null);
         FirebaseLink.update(both);
+        noteFriendsSince(me, uid);
     }
 
     static void decline(String uid) throws IOException {
@@ -185,6 +226,7 @@ final class Friends {
                 Map<String, Object> o = FirebaseLink.asMap(FirebaseLink.get("online/" + uid));
                 long at = FirebaseLink.num(o.get("at"), 0);
                 f.online = at > 0 && now - at < ONLINE_WINDOW_MS;
+                f.lastSeen = at;
                 f.playing = f.online && Boolean.TRUE.equals(o.get("playing"));
             } catch (Exception ignored) {
             }
@@ -194,12 +236,85 @@ final class Friends {
         return out;
     }
 
+    // ── kept on this computer: requests you sent, and when friendships began ──
+    // (the database only says "friends: true", and a request sits under the other player)
+
+    private static java.util.prefs.Preferences store(String kind, String me) {
+        return java.util.prefs.Preferences.userNodeForPackage(Friends.class).node(kind).node(me);
+    }
+
+    private static void rememberSent(String me, String uid, String name, String username) {
+        try {
+            store("sentRequests", me).put(uid, System.currentTimeMillis() + "\t" + clean(name) + "\t" + clean(username));
+        } catch (Exception ignored) {
+        }
+    }
+
+    private static String clean(String t) { return t == null ? "" : t.replace("\t", " "); }
+
+    /**
+     * The requests you sent from this computer that are still waiting (ones they've
+     * answered are dropped). Blocking: call off the UI thread.
+     */
+    static List<Request> sentRequests() throws IOException {
+        String me = me();
+        List<Request> out = new ArrayList<>();
+        java.util.prefs.Preferences p = store("sentRequests", me);
+        String[] keys;
+        try { keys = p.keys(); } catch (Exception e) { return out; }
+        for (String uid : keys) {
+            String[] v = p.get(uid, "").split("\t", -1);
+            if (!requestSentTo(uid)) {                                // answered (or cancelled elsewhere)
+                if (isFriend(uid)) noteFriendsSince(me, uid);           // they said yes
+                p.remove(uid);
+                continue;
+            }
+            Request r = new Request();
+            r.uid = uid;
+            r.at = v.length > 0 ? parseLong(v[0]) : 0;
+            r.name = v.length > 1 && !v[1].isBlank() ? v[1] : "Player";
+            r.username = v.length > 2 ? v[2] : "";
+            out.add(r);
+        }
+        out.sort((a, b) -> Long.compare(b.at, a.at));
+        return out;
+    }
+
+    /** Takes back a request you sent. */
+    static void cancelRequest(String uid) throws IOException {
+        String me = me();
+        FirebaseLink.delete("friendRequests/" + uid + "/" + me);
+        try { store("sentRequests", me).remove(uid); } catch (Exception ignored) { }
+    }
+
+    private static long parseLong(String t) {
+        try { return Long.parseLong(t.trim()); } catch (Exception e) { return 0; }
+    }
+
+    private static void noteFriendsSince(String me, String uid) {
+        try {
+            java.util.prefs.Preferences p = store("friendsSince", me);
+            if (p.getLong(uid, 0) == 0) p.putLong(uid, System.currentTimeMillis());
+        } catch (Exception ignored) {
+        }
+    }
+
+    /** When you became friends with them, if it happened on this computer (else 0). */
+    static long friendsSince(String uid) {
+        try {
+            return store("friendsSince", me()).getLong(uid, 0);
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
     static void remove(String uid) throws IOException {
         String me = me();
         Map<String, Object> both = new LinkedHashMap<>();
         both.put("friends/" + me + "/" + uid, null);
         both.put("friends/" + uid + "/" + me, null);
         FirebaseLink.update(both);
+        try { store("friendsSince", me).remove(uid); } catch (Exception ignored) { }
     }
 
     /**
@@ -295,6 +410,11 @@ final class Friends {
     static void sendChallenge(String toUid, String code, String variant, String timeLabel,
                               int initialSeconds, int incrementSeconds) throws IOException {
         String me = me();
+        // a mute (no public chat) or a ban (no Join Game) doesn't stop a game with a friend;
+        // only being barred from sending requests does
+        long until = Sanctions.requestsBlockedUntil();
+        if (until > 0) throw new IOException("You can't send challenges right now ("
+                + (until >= Sanctions.PERMANENT ? "permanently" : Sanctions.timeLeft(until) + " left") + ").");
         Map<String, Object> mine = FirebaseLink.asMap(FirebaseLink.get("players/" + me));
         Map<String, Object> c = new LinkedHashMap<>();
         c.put("name", String.valueOf(mine.getOrDefault("name", "A friend")));
@@ -305,6 +425,38 @@ final class Friends {
         c.put("inc", incrementSeconds);
         c.put("at", FirebaseLink.SERVER_TIME);
         FirebaseLink.put("challenges/" + toUid + "/" + me, c);
+    }
+
+    // ── scheduled games (see ScheduledGame) ─────────────────────────────────
+
+    /** schedules/HOST/GUEST: "scheduled", "starting" or "cancelled" (never fails). */
+    static void setSchedule(String hostUid, String guestUid, String state) {
+        try {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("state", state);
+            m.put("seen", FirebaseLink.SERVER_TIME);
+            FirebaseLink.patch("schedules/" + hostUid + "/" + guestUid, m);
+        } catch (Exception e) {
+            System.err.println("Schedule not saved: " + e.getMessage());
+        }
+    }
+
+    /** The guest's "still here" (every 30 seconds while a game is scheduled). */
+    static void scheduleSeen(String hostUid, String guestUid) {
+        try {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("seen", FirebaseLink.SERVER_TIME);
+            FirebaseLink.patch("schedules/" + hostUid + "/" + guestUid, m);
+        } catch (Exception ignored) {
+        }
+    }
+
+    static Map<String, Object> schedule(String hostUid, String guestUid) throws IOException {
+        return FirebaseLink.asMap(FirebaseLink.get("schedules/" + hostUid + "/" + guestUid));
+    }
+
+    static void clearSchedule(String hostUid, String guestUid) {
+        try { FirebaseLink.delete("schedules/" + hostUid + "/" + guestUid); } catch (Exception ignored) { }
     }
 
     /** Is my invitation to this friend still waiting (not yet accepted or declined)? */

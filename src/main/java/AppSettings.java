@@ -180,9 +180,10 @@ final class AppSettings {
     static boolean showCaptured() { return bool("showCaptured", true); }
     static boolean highlightCheck() { return bool("highlightCheck", true); }
 
-    /** Sends the shared board settings to the account (signed in) -- best effort, in the background. */
+    /** A board setting changed. (Settings stay on this computer: nothing goes to the account any more.) */
     private static void syncBoardSettings() {
         changed();
+        if (Boolean.TRUE) return;
         AccountApiClient.Session session = AccountSession.get();
         if (session == null) return;
         Map<String, Object> s = new LinkedHashMap<>();
