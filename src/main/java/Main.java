@@ -6,6 +6,10 @@ import java.awt.event.KeyEvent;
 
 public class Main {
     public static void main(String[] args) {
+        // connect the way the computer itself prefers (IPv6 or IPv4), like a web browser does.
+        // Java on its own always tries IPv4 first, and where a network's IPv4 is broken but
+        // its IPv6 works, every sign-in hung until "HTTP connect timed out"
+        System.setProperty("java.net.preferIPv6Addresses", "system");
         // the shared game logic keeps its files (opening book copy, repertoire) in the app's folder
         com.scaccomatto.logic.LogicFiles.useFolder(AppData::dir);
         // full version: a newer Argus downloaded earlier starts the game again with it
@@ -17,6 +21,7 @@ public class Main {
         // screen -> Board Room flow.
         CrashLog.install();
         AppSettings.resetAudioForLaunch();     // all themes in turn, volume at 100%, every launch
+        AppScrollBarUI.install();             // the slim scroll bar wherever one isn't drawn by hand
         PopupCentring.install();
         Edition.onStartup();
         PopupSound.install();
@@ -24,6 +29,7 @@ public class Main {
         TextEditKeys.install();               // Ctrl+Backspace / Ctrl+Delete in every text box
         SmoothFade.installFrameSync();
         SmoothScroll.install();
+        ClickCooldown.install();              // every button: one click per half second
         SwingUtilities.invokeLater(MainMenu::new);
         Edition.afterLaunch();
     }

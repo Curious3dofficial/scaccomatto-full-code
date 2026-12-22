@@ -27,7 +27,9 @@ final class AcctKit {
     private static float computeScale() {
         try {
             int screenH = GraphicsEnvironment.getLocalGraphicsEnvironment().getMaximumWindowBounds().height;
-            return Math.max(1f, Math.min(1.5f, screenH * 0.95f / 840f));
+            // smaller than 1 too: on Windows with display scaling (125%, 150%) the usable height is
+            // only ~820 points, and the panels drawn at full size ran off the top and bottom
+            return Math.max(0.7f, Math.min(1.5f, screenH * 0.95f / 840f));
         } catch (Exception e) {
             return 1.2f;
         }
@@ -1247,6 +1249,18 @@ final class AcctKit {
 
         KButton(String text, Look look) { this(text, look, null, false); }
 
+        // "Checking..." on a switched-off button: the text boxes beside it grey out meanwhile
+        private boolean checking;
+        { addPropertyChangeListener(e -> {
+            if (!"text".equals(e.getPropertyName()) && !"enabled".equals(e.getPropertyName())) return;
+            String t = getText() == null ? "" : getText().trim();
+            boolean now = !isEnabled() && (t.endsWith("\u2026") || t.endsWith("..."));
+            if (now != checking) {
+                checking = now;
+                inputsBusy(this, now);
+            }
+        }); }
+
         void setLook(Look l) { look = l; repaint(); }
 
         @Override public void setEnabled(boolean b) {
@@ -1308,6 +1322,18 @@ final class AcctKit {
     static final class Segments extends JPanel {
         /** Which tab each set of tabs had chosen last time (so the pill can slide from there). */
         private static final Map<String, Integer> LAST = new HashMap<>();
+        /** When each set of tabs last switched: a tab only switches again a second later. */
+        private static final Map<String, Long> SWITCHED = new HashMap<>();
+        private static final long COOLDOWN_MS = 1000;
+
+        /** True (and starts the second's wait) if these tabs may switch now. */
+        private boolean maySwitch() {
+            long now = System.currentTimeMillis();
+            Long at = SWITCHED.get(key());
+            if (at != null && now - at < COOLDOWN_MS) return false;
+            SWITCHED.put(key(), now);
+            return true;
+        }
         private final Tween slide = new Tween(this);
         /** The pill's back edge: it lags behind and snaps after, so the pill stretches like jelly. */
         private final Tween trail = new Tween(this).ease(AcctKit::easeOutBack);
@@ -1424,6 +1450,8 @@ final class AcctKit {
                     @Override public void mouseExited(MouseEvent e) { hover.to(0f, FAST); }
                     @Override public void mouseClicked(MouseEvent e) {
                         if (on || action == null || !SwingUtilities.isLeftMouseButton(e)) return;
+                        Container p = getParent();
+                        if (p instanceof Segments && !((Segments) p).maySwitch()) return;   // 1 s between switches
                         SoundManager.playExtraSound("tap.wav");
                         action.run();
                     }
@@ -1848,7 +1876,7 @@ final class AcctKit {
         }
     }
 
-    /** The dark rating badge: "ELO" in gold over the number. */
+    /** The rating badge: a cream chip with a small gold crown tile, the number and "RATING" under it. */
     static final class EloBadge extends JComponent {
         private String value;
         private final boolean big;
@@ -1878,10 +1906,28 @@ final class AcctKit {
             }
         }
 
+        private static final Color CREAM = new Color(251, 243, 220), CREAM_EDGE = new Color(237, 217, 160);
+        private static final Color TILE = new Color(226, 170, 22), TILE_LEDGE = new Color(169, 126, 16);
+        private static final Color LABEL = new Color(169, 138, 58);
+        private static final String WORD = "RATING";
+
+        private int padL() { return s(big ? 11 : 8); }
+        private int padR() { return s(big ? 18 : 13); }
+        private int tile() { return s(big ? 40 : 30); }
+        private int gapX() { return s(big ? 12 : 9); }
+        private Font numberFont() { return display(big ? 30 : 21); }
+        private Font wordFont() { return ui(big ? 10 : 8, 700); }
+        private float tracking() { return big ? sf(1.6f) : sf(1.2f); }
+
+        private float wordWidth(FontMetrics fm) {
+            return fm.stringWidth(WORD) + tracking() * (WORD.length() - 1);
+        }
+
         private void resize() {
-            FontMetrics fm = getFontMetrics(display(big ? 32 : 22));
-            int w = Math.max(s(big ? 104 : 72), fm.stringWidth(value) + s(big ? 36 : 24));
-            Dimension d = new Dimension(w, s(big ? 72 : 54));
+            FontMetrics nm = getFontMetrics(numberFont()), wm = getFontMetrics(wordFont());
+            int text = Math.max(nm.stringWidth(value), Math.round(wordWidth(wm)));
+            int w = padL() + tile() + gapX() + text + padR();
+            Dimension d = new Dimension(w, s(big ? 64 : 50));
             setPreferredSize(d);
             setMinimumSize(d);
             setMaximumSize(d);
@@ -1891,22 +1937,54 @@ final class AcctKit {
         @Override protected void paintComponent(Graphics g0) {
             Graphics2D g = quality(g0);
             int w = getWidth(), h = getHeight();
+            float bw = sf(big ? 2f : 1.6f), arc = h * 0.62f;
+            // the cream chip with its soft gold edge
+            RoundRectangle2D.Float chip = new RoundRectangle2D.Float(bw / 2f, bw / 2f, w - bw, h - bw, arc, arc);
+            g.setColor(CREAM);
+            g.fill(chip);
+            g.setColor(CREAM_EDGE);
+            g.setStroke(new BasicStroke(bw));
+            g.draw(chip);
+            // the gold crown tile, with a ledge under it like the app's buttons
+            float t = tile(), tx = padL(), ledge = s(big ? 3 : 2), ty = (h - t - ledge) / 2f, ta = t * 0.64f;
+            g.setColor(TILE_LEDGE);
+            g.fill(new RoundRectangle2D.Float(tx, ty + ledge, t, t, ta, ta));
+            g.setColor(TILE);
+            g.fill(new RoundRectangle2D.Float(tx, ty, t, t, ta, ta));
+            paintCrown(g, tx + t / 2f, ty + t / 2f, t * 0.56f);
+            // the number over a quiet "RATING"
+            Font nf = numberFont(), wf = wordFont();
+            FontMetrics nm = g.getFontMetrics(nf), wm = g.getFontMetrics(wf);
+            float x = tx + t + gapX();
+            float block = nm.getAscent() * 0.78f + s(big ? 4 : 3) + wm.getAscent();
+            float top = (h - block) / 2f;
+            g.setFont(nf);
             g.setColor(DARK);
-            g.fill(new RoundRectangle2D.Float(0, 0, w, h, s(big ? 28 : 24), s(big ? 28 : 24)));
-            Font lf = ui(big ? 11 : 9, 700);
-            g.setFont(lf);
-            FontMetrics lm = g.getFontMetrics();
-            String l = "E L O";
-            g.setColor(GOLD_TEXT);
-            int ly = s(big ? 22 : 17);
-            g.drawString(l, (w - lm.stringWidth(l)) / 2f, ly);
-            Font vf = display(big ? 32 : 22);
-            g.setFont(vf);
-            FontMetrics vm = g.getFontMetrics();
-            g.setColor(Color.WHITE);
-            String shown = counting(value, count.value());
-            g.drawString(shown, (w - vm.stringWidth(shown)) / 2f, h - s(big ? 13 : 10));
+            g.drawString(counting(value, count.value()), x, top + nm.getAscent() * 0.78f);
+            g.setFont(wf);
+            g.setColor(LABEL);
+            float lx = x, ly = top + nm.getAscent() * 0.78f + s(big ? 4 : 3) + wm.getAscent();
+            for (int i = 0; i < WORD.length(); i++) {
+                String ch = WORD.substring(i, i + 1);
+                g.drawString(ch, lx, ly);
+                lx += wm.stringWidth(ch) + tracking();
+            }
             g.dispose();
+        }
+
+        /** A small white crown, {@code size} wide, centred on (cx, cy). */
+        private static void paintCrown(Graphics2D g, float cx, float cy, float size) {
+            float k = size / 28f;
+            Graphics2D c = (Graphics2D) g.create();
+            c.translate(cx - 14 * k, cy - 12.5f * k);
+            c.scale(k, k);
+            java.awt.geom.Path2D.Float p = new java.awt.geom.Path2D.Float();
+            p.moveTo(2, 6); p.lineTo(8, 12); p.lineTo(14, 2); p.lineTo(20, 12); p.lineTo(26, 6);
+            p.lineTo(23, 19); p.lineTo(5, 19); p.closePath();
+            c.setColor(Color.WHITE);
+            c.fill(p);
+            c.fill(new RoundRectangle2D.Float(5, 20.5f, 18, 3.5f, 3.5f, 3.5f));
+            c.dispose();
         }
     }
 
@@ -1996,6 +2074,7 @@ final class AcctKit {
     static void paintBox(Graphics2D g, JComponent c, float focus, float wrong, boolean locked, int ring) {
         int w = c.getWidth(), h = c.getHeight();
         RoundRectangle2D box = new RoundRectangle2D.Float(ring, ring, w - ring * 2f, h - ring * 2f, s(24), s(24));
+        focus *= 1f - dimOf(c);                          // a greyed-out box loses its gold glow
         float glowAmt = Math.max(focus, wrong);
         if (glowAmt > 0.01f) {
             Color glow = wrong >= focus ? new Color(255, 77, 79, Math.round(26 * Math.min(1f, wrong))) : new Color(233, 169, 58, Math.round(46 * Math.min(1f, focus)));
@@ -2004,13 +2083,102 @@ final class AcctKit {
             float in = ring * (1f - Math.min(1f, glowAmt));
             g.fill(new RoundRectangle2D.Float(in, in, w - in * 2, h - in * 2, s(24) + (ring - in) * 2, s(24) + (ring - in) * 2));
         }
-        g.setColor(locked ? HOVER : Color.WHITE);
+        float dim = dimOf(c);
+        g.setColor(mix(locked ? HOVER : Color.WHITE, new Color(240, 237, 232), dim));
         g.fill(box);
         Color edge = mix(EDGE, UiTheme.c(224, 160, 48), focus);
         edge = mix(edge, UiTheme.c(255, 120, 117), wrong);
         g.setColor(edge);
         g.setStroke(new BasicStroke(Math.max(1f, sf(1f + 0.5f * glowAmt))));
         g.draw(new RoundRectangle2D.Float(ring + 0.5f, ring + 0.5f, w - ring * 2f - 1, h - ring * 2f - 1, s(24), s(24)));
+    }
+
+    // ── text boxes grey out while a button is checking ─────────────────────
+
+    /** Client property: how greyed out a text box is (0..1, a Float), for its painter. */
+    static final String DIM = "acctkit.dim";
+    private static final String DIM_FG = "acctkit.dimFg";
+    private static final String DIM_TIMER = "acctkit.dimTimer";
+    private static final String DIM_FOCUS = "acctkit.dimFocus";
+    /** The grey a busy box's words fade to. */
+    private static final Color DIM_INK = new Color(170, 162, 150);
+
+    /**
+     * A button next to these boxes is checking something ("Checking...", "Saving..."): every
+     * text box in its window fades to grey and can't be typed in ({@code on}), and fades back
+     * when it's done. Boxes that were already switched off are left as they are.
+     */
+    static void inputsBusy(Component near, boolean on) {
+        JRootPane root = near == null ? null : SwingUtilities.getRootPane(near);
+        if (root == null) return;
+        java.util.List<javax.swing.text.JTextComponent> boxes = new java.util.ArrayList<>();
+        collectBoxes(root.getContentPane(), boxes);
+        for (javax.swing.text.JTextComponent t : boxes) {
+            boolean dimmed = t.getClientProperty(DIM_FG) != null;
+            if (on && !dimmed && t.isEnabled()) {
+                Color fg = t.getForeground();
+                t.putClientProperty(DIM_FG, fg);
+                t.putClientProperty(DIM_FOCUS, t.isFocusOwner() ? Boolean.TRUE : null);
+                t.setDisabledTextColor(fg);
+                t.setEnabled(false);
+                fadeDim(t, 1f);
+            } else if (!on && dimmed) {
+                t.setEnabled(true);                      // can type again at once; the grey fades out
+                if (Boolean.TRUE.equals(t.getClientProperty(DIM_FOCUS))) t.requestFocusInWindow();
+                t.putClientProperty(DIM_FOCUS, null);
+                fadeDim(t, 0f);
+            }
+        }
+    }
+
+    private static void collectBoxes(Component c, java.util.List<javax.swing.text.JTextComponent> out) {
+        if (c instanceof javax.swing.text.JTextComponent) {
+            if (((javax.swing.text.JTextComponent) c).isEditable()) out.add((javax.swing.text.JTextComponent) c);
+            return;
+        }
+        if (c instanceof Container) for (Component k : ((Container) c).getComponents()) collectBoxes(k, out);
+    }
+
+    private static void fadeDim(javax.swing.text.JTextComponent t, float to) {
+        Object old = t.getClientProperty(DIM_TIMER);
+        if (old instanceof Timer) ((Timer) old).stop();
+        float from = t.getClientProperty(DIM) instanceof Float ? (Float) t.getClientProperty(DIM) : 0f;
+        Color fg = (Color) t.getClientProperty(DIM_FG);
+        long start = System.nanoTime();
+        int ms = 220;
+        Timer timer = new Timer(15, null);
+        timer.addActionListener(e -> {
+            float p = Math.min(1f, (System.nanoTime() - start) / 1e6f / ms);
+            float v = from + (to - from) * easeOut(p);
+            t.putClientProperty(DIM, v);
+            if (fg != null) {
+                Color ink = mix(fg, DIM_INK, v);
+                if (t.isEnabled()) t.setForeground(ink); else t.setDisabledTextColor(ink);
+            }
+            Component box = t.getParent() instanceof JComponent && !(t.getParent() instanceof JViewport)
+                    && Boolean.TRUE.equals(((JComponent) t.getParent()).getClientProperty(DIM_PARENT)) ? t.getParent() : t;
+            box.repaint();
+            if (p >= 1f) {
+                timer.stop();
+                if (to == 0f) {
+                    if (fg != null) t.setForeground(fg);
+                    t.putClientProperty(DIM_FG, null);
+                    t.putClientProperty(DIM, null);
+                }
+            }
+        });
+        timer.setCoalesce(true);
+        t.putClientProperty(DIM_TIMER, timer);
+        timer.start();
+    }
+
+    /** Client property on a panel that draws the box around its text box (so it repaints too). */
+    static final String DIM_PARENT = "acctkit.dimParent";
+
+    /** How greyed out {@code c} is right now (0 = not at all). */
+    static float dimOf(Component c) {
+        Object v = c instanceof JComponent ? ((JComponent) c).getClientProperty(DIM) : null;
+        return v instanceof Float ? (Float) v : 0f;
     }
 
     /** Keeps a box's focus and wrong tweens heading for what it is now (call while painting). */
@@ -2390,6 +2558,8 @@ final class AcctKit {
         }
         private final Tween pulse = new Tween(this).ease(p -> p);
         private boolean pulses;
+        /** The camera hover: long enough to be seen as a smooth grow, not a jump. */
+        private static final int HOVER_MS = 170;
 
         Pic(BufferedImage picture, String name, int size, int ring) {
             this.picture = picture;
@@ -2442,8 +2612,8 @@ final class AcctKit {
             setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
             setToolTipText("Change picture");
             addMouseListener(new MouseAdapter() {
-                @Override public void mouseEntered(MouseEvent e) { hover.to(1f, FAST); }
-                @Override public void mouseExited(MouseEvent e) { hover.to(0f, FAST); }
+                @Override public void mouseEntered(MouseEvent e) { hover.to(1f, HOVER_MS); }
+                @Override public void mouseExited(MouseEvent e) { hover.to(0f, HOVER_MS); }
                 @Override public void mouseClicked(MouseEvent e) {
                     if (SwingUtilities.isLeftMouseButton(e) && action != null) action.run();
                 }
@@ -2524,8 +2694,13 @@ final class AcctKit {
                 g.fill(new Ellipse2D.Float(dx, dy, d, d));
             }
             if (camera) {
-                float b = Math.max(s(30), size * 0.27f) * (1f + 0.1f * hv), border = s(3);
-                float bx = x + size - b * 0.82f, by = y + size - b * 0.9f;
+                // the badge grows from its own middle, and never past the picture's edges
+                // (part of it was cut off while it grew, which looked like a stutter)
+                float b0 = Math.max(s(30), size * 0.27f), border = s(3), b = b0 * (1f + 0.1f * hv);
+                float room = b0 * 1.1f / 2f + border + 1f;
+                float cx = Math.min(x + size - b0 * 0.82f + b0 / 2f, getWidth() - room);
+                float cy = Math.min(y + size - b0 * 0.9f + b0 / 2f, getHeight() - room);
+                float bx = cx - b / 2f, by = cy - b / 2f;
                 g.setColor(Color.WHITE);
                 g.fill(new Ellipse2D.Float(bx - border, by - border, b + border * 2, b + border * 2));
                 g.setColor(mix(INK, Color.BLACK, hv));
@@ -2575,6 +2750,8 @@ final class AcctKit {
      * only thing here that keeps moving, and only until the list arrives).
      */
     static final class Skeleton extends JComponent {
+        /** One sweep of the light across the placeholders. */
+        static final float SWEEP_MS = 1000f;
         private final int rows;
         private Timer tick;
         private final long born = System.nanoTime();
@@ -2614,14 +2791,80 @@ final class AcctKit {
             }
             g.setColor(UiTheme.c(240, 240, 240));
             g.fill(shapes);
-            // the light sweeping across, every 1.4 s
-            float t = ((System.nanoTime() - born) / 1e6f % 1400f) / 1400f;
+            // the light sweeping across, once a second
+            float t = ((System.nanoTime() - born) / 1e6f % SWEEP_MS) / SWEEP_MS;
             float cx = -w * 0.3f + t * w * 1.6f, band = w * 0.25f;
             g.setPaint(new LinearGradientPaint(cx - band, 0, cx + band, 0, new float[] {0f, 0.5f, 1f},
                     new Color[] {new Color(255, 255, 255, 0), new Color(255, 255, 255, 170), new Color(255, 255, 255, 0)}));
             g.fill(shapes);
             g.dispose();
         }
+    }
+
+    // ── shimmer reveal: what loaded is uncovered by the same light as the skeleton ──
+
+    private static final String REVEAL_AT = "acctkit.revealAt", REVEAL_TOP = "acctkit.revealTop";
+    static final int REVEAL_MS = 520;
+
+    /**
+     * The skeleton in {@code c} has just been replaced by what loaded: it's uncovered left to
+     * right behind a band of light, like the skeleton's own sweep (from {@code top} down;
+     * anything above was already showing).
+     */
+    static void shimmerReveal(JComponent c, int top) {
+        c.putClientProperty(REVEAL_AT, Boolean.TRUE);    // its clock starts when it's first drawn
+        c.putClientProperty(REVEAL_TOP, top);
+        Timer t = new Timer(15, null);
+        t.addActionListener(e -> {
+            // drawn now and pushed to the screen (on Linux plain repaints can be held back
+            // and shown all at once, so the sweep was never seen)
+            if (c.isShowing()) {
+                c.paintImmediately(0, 0, c.getWidth(), c.getHeight());
+                Toolkit.getDefaultToolkit().sync();
+            } else {
+                c.repaint();
+            }
+            if (revealProgress(c) >= 1f) {
+                t.stop();
+                c.putClientProperty(REVEAL_AT, null);
+                c.repaint();
+            }
+        });
+        t.setCoalesce(true);
+        t.start();
+    }
+
+    private static float revealProgress(JComponent c) {
+        Object at = c.getClientProperty(REVEAL_AT);
+        if (Boolean.TRUE.equals(at)) return 0f;          // not drawn yet
+        if (!(at instanceof Long)) return 1f;
+        return Math.min(1f, (System.nanoTime() - (Long) at) / 1e6f / REVEAL_MS);
+    }
+
+    /** Paints {@code c}'s children through the reveal (call from its paintChildren). */
+    static void paintRevealed(JComponent c, Graphics g0, java.util.function.Consumer<Graphics> children) {
+        if (Boolean.TRUE.equals(c.getClientProperty(REVEAL_AT))) c.putClientProperty(REVEAL_AT, System.nanoTime());
+        float p = revealProgress(c);
+        if (p >= 1f) { children.accept(g0); return; }
+        int w = c.getWidth(), h = 0;
+        for (Component k : c.getComponents()) if (k.isVisible()) h = Math.max(h, k.getY() + k.getHeight());
+        int top = c.getClientProperty(REVEAL_TOP) instanceof Integer ? (Integer) c.getClientProperty(REVEAL_TOP) : 0;
+        float band = Math.max(s(60), w * 0.18f);
+        float edge = -band + (w + band * 2) * easeOut(p);
+        // above the reveal: as it was; below: only what the light has passed
+        Graphics2D g = (Graphics2D) g0.create();
+        Area shown = new Area(new Rectangle(0, 0, w, top));
+        shown.add(new Area(new Rectangle(0, top, Math.max(0, Math.round(edge - band * 0.35f)), h - top)));
+        g.clip(shown);
+        children.accept(g);
+        g.dispose();
+        // the light itself, sweeping over the part being uncovered
+        Graphics2D gl = (Graphics2D) g0.create();
+        gl.clip(new Rectangle(0, top, w, h - top));
+        gl.setPaint(new LinearGradientPaint(edge - band, 0, edge + band * 0.2f, 0, new float[] {0f, 0.75f, 1f},
+                new Color[] {new Color(236, 232, 224, 0), new Color(236, 232, 224, 200), new Color(236, 232, 224, 0)}));
+        gl.fillRect(Math.round(edge - band), top, Math.round(band * 1.2f) + 1, h - top);
+        gl.dispose();
     }
 
     /** "2 minutes ago", "yesterday", "3 days ago"... */

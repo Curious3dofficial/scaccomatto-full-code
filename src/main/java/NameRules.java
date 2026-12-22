@@ -160,6 +160,7 @@ final class NameRules {
         if (n.codePointCount(0, n.length()) > 30) return "Names can be 30 characters at most.";
         if (hasInvisible(n)) return "Names can't have hidden or control characters.";
         if (!n.codePoints().anyMatch(Character::isLetterOrDigit)) return "Names need at least one letter or number.";
+        if (Sanctions.isResetName(n)) return "A moderator reset that name. Pick a different one.";
         return wordsProblem(n, "name");
     }
 

@@ -33,6 +33,7 @@ public class ChessGame extends ChessGameLayout {
         focusShown = AppSettings.focusMode();
         setupPlayerLabels();
         if (chatPanel != null) chatPanel.setOpponentName(opponentChatName());
+        refreshPlayerRows();
         repaint();
     }
 
@@ -163,7 +164,7 @@ public class ChessGame extends ChessGameLayout {
                         ? this.selectedBot.getElo()
                         : ChessBot.getDefaultBot().getElo());
             } catch (Exception e) {
-                GameDialogs.info(dialogOwner(), "Engine Error", String.valueOf("Failed to start the Argus engine\n" + e.getMessage()));
+                GameDialogs.info(dialogOwner(), "Engine Error", String.valueOf("The bot couldn't start. Close the game and open it again."));
             }
 
             initializeGame();
@@ -1068,7 +1069,7 @@ public class ChessGame extends ChessGameLayout {
             } catch (Exception e) {
                 CrashLog.record(Thread.currentThread(), e);
                 SwingUtilities.invokeLater(() -> {
-                    GameDialogs.info((java.awt.Component) null, "Engine Error", String.valueOf("Bot error: " + e.getMessage()));
+                    GameDialogs.info((java.awt.Component) null, "Engine Error", String.valueOf("The bot ran into a problem. Start a new game to keep playing."));
                 });
             } finally {
                 if (gen == botGeneration) botMoveInProgress = false;

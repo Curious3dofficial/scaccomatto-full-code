@@ -855,6 +855,8 @@ abstract class ChessGameState extends JFrame {
     volatile java.awt.image.BufferedImage opponentPicture;
     /** Whose picture that is (a new opponent, e.g. in another game, needs their own). */
     volatile String opponentPictureUid;
+    /** Watches the opponent's profile version: a moderator's rename or picture removal shows at once. */
+    FirebaseLink.Listening opponentProfileWatch;
     volatile boolean opponentPictureAsked;
     int opponentPictureTries;
 
@@ -907,7 +909,14 @@ abstract class ChessGameState extends JFrame {
             setPreferredSize(new Dimension(72, 72));
             setMinimumSize(new Dimension(72, 72));
             setMaximumSize(new Dimension(72, 72));
+            // the letter comes from the name: a new name (focus mode on/off...) redraws it whole
+            if (nameLabel != null) nameLabel.addPropertyChangeListener("text", e -> repaint());
         }
+
+        /** What was drawn last (picture, name, colour): if it changed, the whole tile is redrawn. */
+        private Object lastPicture;
+        private String lastName;
+        private Boolean lastWhite;
 
         /** Fades the "edit" pencil in or out over the picture. */
         void setHover(boolean on) {
@@ -936,6 +945,15 @@ abstract class ChessGameState extends JFrame {
             boolean white = whiteSide == null || whiteSide.getAsBoolean();
             String name = nameLabel == null ? "?" : nameLabel.getText();
             java.awt.image.BufferedImage img = picture == null ? null : picture.get();
+            // only part of it being redrawn (the board next to it, say) while what it shows has
+            // changed would leave half the old tile and half the new one: redraw all of it
+            boolean changed = img != lastPicture || !java.util.Objects.equals(name, lastName)
+                    || !Boolean.valueOf(white).equals(lastWhite);
+            lastPicture = img;
+            lastName = name;
+            lastWhite = white;
+            Rectangle clip = g.getClipBounds();
+            if (changed && clip != null && !clip.contains(0, 0, w, h)) repaint();
             AnalysisPlayers.paint(g2, 1, y, sz, white, img, name);
             float t = hover * hover * (3f - 2f * hover);
             if (t > 0.01f) {

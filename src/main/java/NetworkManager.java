@@ -201,7 +201,7 @@ public class NetworkManager {
                 acceptLoop(server);
             } catch (IOException e) {
                 if (closing) return;
-                if (listener != null) listener.onError("Host error: " + e.getMessage());
+                if (listener != null) listener.onError("Couldn't host the game. " + Friendly.of(e));
             }
         }, "scaccomatto-host").start();
     }
@@ -239,7 +239,7 @@ public class NetworkManager {
         } catch (IOException e) {
             try { server.close(); } catch (IOException ignored) {}
             if (closing || claimed.get()) return;   // closed because the game started online
-            if (listener != null) listener.onError("Host error: " + e.getMessage());
+            if (listener != null) listener.onError("Couldn't host the game. " + Friendly.of(e));
         }
     }
 
@@ -434,7 +434,7 @@ public class NetworkManager {
                 startListenLoop();
             } catch (IOException e) {
                 if (closing) return;
-                if (listener != null) listener.onError("Couldn't reach that game: " + e.getMessage());
+                if (listener != null) listener.onError("Couldn't reach that game. " + Friendly.of(e));
             }
         }, "scaccomatto-join").start();
     }
@@ -456,7 +456,7 @@ public class NetworkManager {
                 if (!closing) connectionDropped("Opponent disconnected.", mine);
             } catch (IOException e) {
                 if (closing) return;
-                connectionDropped("Connection lost: " + e.getMessage(), mine);
+                connectionDropped("Connection lost.", mine);
             }
         }, "scaccomatto-listen");
         listenThread.setDaemon(true);

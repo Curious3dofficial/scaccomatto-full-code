@@ -25,6 +25,7 @@ final class ModerationPanel {
         Body body = new Body();
         BigPopup.Options o = new BigPopup.Options();
         o.closeButton = true;
+        o.light = Boolean.TRUE;                                // over the (white) account panel
         o.keepOpen = i -> {
             if (i == 1) { body.apply(); return true; }        // Punish: stays open to show the result
             return false;
@@ -33,16 +34,16 @@ final class ModerationPanel {
                 new String[] {"Close", "Punish"}, 1, 0, o);
     }
 
-    // ── colours (the redesigned popups' dark card, the board's gold) ────────
+    // ── colours (the redesigned popups' light card, the board's gold) ───────
 
-    private static final Color PANEL = new Color(35, 34, 40);
-    private static final Color WELL = new Color(28, 27, 32);
-    private static final Color EDGE = new Color(52, 51, 59);
-    private static final Color INK = new Color(240, 238, 245);
-    private static final Color MUTED = new Color(156, 154, 166);
-    private static final Color FAINT = new Color(110, 108, 120);
+    private static final Color PANEL = new Color(255, 255, 255);
+    private static final Color WELL = new Color(246, 243, 237);
+    private static final Color EDGE = new Color(230, 223, 210);
+    private static final Color INK = new Color(31, 26, 20);
+    private static final Color MUTED = new Color(122, 110, 94);
+    private static final Color FAINT = new Color(165, 155, 140);
     private static final Color GOLD = new Color(226, 170, 22);
-    private static final Color GOLD_SOFT = new Color(62, 52, 30);
+    private static final Color GOLD_SOFT = new Color(250, 236, 196);
     private static final Color RED = new Color(217, 83, 74);
     private static final Color AMBER = new Color(222, 150, 50);
     private static final Color PURPLE = new Color(150, 120, 230);

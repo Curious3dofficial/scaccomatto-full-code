@@ -663,7 +663,7 @@ final class PopKit {
             @Override protected void paintComponent(Graphics g0) {
                 Graphics2D g = AcctKit.quality(g0);
                 g.setFont(ui(13, 600));
-                Color sub = cSub(this);
+                Color sub = cSub(this);   // (light panels too)
                 g.setColor(sub);
                 FontMetrics fm = g.getFontMetrics();
                 float x = 0;
@@ -913,6 +913,7 @@ final class PopKit {
             });
             add(text);
             setPreferredSize(new Dimension(u(300), u(52)));
+            putClientProperty(AcctKit.DIM_PARENT, Boolean.TRUE);     // greys with its box while checking
         }
 
         @Override public void addNotify() {
@@ -934,11 +935,13 @@ final class PopKit {
         @Override protected void paintComponent(Graphics g0) {
             Graphics2D g = AcctKit.quality(g0);
             float a = uf(14) * 2;
-            g.setColor(cField(this));
+            float dim = AcctKit.dimOf(text);
+            Color fill = cField(this);
+            g.setColor(ResultCard.mix(fill, lit(this) ? new Color(236, 232, 225) : new Color(40, 39, 45), dim));
             g.fill(new RoundRectangle2D.Float(0, 0, getWidth(), getHeight(), a, a));
             g.setColor(cLine(this));
             g.draw(new RoundRectangle2D.Float(0.5f, 0.5f, getWidth() - 1, getHeight() - 1, a, a));
-            float f = error ? 1f : focus.value();
+            float f = (error ? 1f : focus.value()) * (1f - dim);
             if (f > 0.01f) {
                 // the ring grows out from the edge
                 float sw = uf(2) * f, i = sw / 2f;
@@ -1096,9 +1099,9 @@ final class PopKit {
             @Override protected void paintComponent(Graphics g0) {
                 Graphics2D g = AcctKit.quality(g0);
                 float a = uf(18) * 2;
-                g.setColor(FIELD);
+                g.setColor(cField(this));
                 g.fill(new RoundRectangle2D.Float(0, 0, getWidth(), getHeight(), a, a));
-                g.setColor(LINE);
+                g.setColor(cLine(this));
                 g.draw(new RoundRectangle2D.Float(0.5f, 0.5f, getWidth() - 1, getHeight() - 1, a, a));
                 g.dispose();
             }
@@ -1127,7 +1130,14 @@ final class PopKit {
             this.first = first;
             setOpaque(false);
             setBorder(new EmptyBorder(u(10), u(2), u(10), u(2)));
-            JLabel l = new JLabel(words);
+            JLabel l = new JLabel(words) {
+                @Override public void addNotify() {
+                    super.addNotify();
+                    // white words on the dark well, dark on the light one (a grey note stays grey)
+                    if (lit(this) && Color.WHITE.equals(getForeground())) setForeground(L_INK);
+                    else if (lit(this) && SUB.equals(getForeground())) setForeground(L_SUB);
+                }
+            };
             l.setFont(ui(15, 500));
             l.setForeground(Color.WHITE);
             add(l, BorderLayout.CENTER);
@@ -1191,7 +1201,7 @@ final class PopKit {
         @Override protected void paintComponent(Graphics g0) {
             if (first) return;
             Graphics2D g = (Graphics2D) g0.create();
-            g.setColor(LINE);
+            g.setColor(cLine(this));
             g.fillRect(0, 0, getWidth(), 1);
             g.dispose();
         }
@@ -1294,7 +1304,7 @@ final class PopKit {
     }
 
     /**
-     * A game code in a dark box; a new code flips in letter by letter, like a departure board.
+     * A game code, one box per letter; a new code flips in letter by letter, like a departure board.
      */
     static final class FlipCode extends JComponent {
         private String text, old = "";
@@ -1319,31 +1329,35 @@ final class PopKit {
         @Override protected void paintComponent(Graphics g0) {
             Graphics2D g = AcctKit.quality(g0);
             int w = getWidth(), h = getHeight();
-            float a = uf(14) * 2;
             boolean light = lit(this);
-            g.setColor(light ? L_FIELD : FIELD);
-            g.fill(new RoundRectangle2D.Float(0, 0, w, h, a, a));
-            g.setColor(light ? L_LINE : LINE);
-            g.draw(new RoundRectangle2D.Float(0.5f, 0.5f, w - 1, h - 1, a, a));
+            // one box per letter, all the same width, filling the row
+            int n = Math.max(1, text.length());
+            float gap = uf(8);
+            float bw = (w - 1 - gap * (n - 1)) / n;
+            float a = Math.min(uf(12), bw / 3f) * 2;
             g.setFont(ui(18, 700));
             FontMetrics fm = g.getFontMetrics();
-            float x = u(16), mid = h / 2f;
+            float mid = h / 2f;
             float v = flip.value();
-            for (int i = 0; i < text.length(); i++) {
+            for (int i = 0; i < n; i++) {
+                float bx = 0.5f + i * (bw + gap);
+                g.setColor(light ? L_FIELD : FIELD);
+                g.fill(new RoundRectangle2D.Float(bx, 0.5f, bw, h - 1, a, a));
+                g.setColor(light ? L_LINE : LINE);
+                g.draw(new RoundRectangle2D.Float(bx, 0.5f, bw, h - 1, a, a));
+                if (i >= text.length()) continue;
                 String ch = String.valueOf(text.charAt(i));
                 String was = i < old.length() ? String.valueOf(old.charAt(i)) : " ";
                 // each letter turns over a moment after the one before it
-                float p = clamp(v * (1f + text.length() * 0.18f) - i * 0.18f);
+                float p = clamp(v * (1f + n * 0.18f) - i * 0.18f);
                 String show = p < 0.5f ? was : ch;
                 float sy = Math.abs(1f - 2f * p);
-                float cw = fm.stringWidth("W");
                 Graphics2D gc = (Graphics2D) g.create();
-                gc.translate(x + cw / 2f, mid);
+                gc.translate(bx + bw / 2f, mid);
                 gc.scale(1f, Math.max(0.05f, sy));
                 gc.setColor(light ? L_INK : Color.WHITE);
                 gc.drawString(show, -fm.stringWidth(show) / 2f, (fm.getAscent() - fm.getDescent()) / 2f);
                 gc.dispose();
-                x += cw + uf(2);
             }
             g.dispose();
         }

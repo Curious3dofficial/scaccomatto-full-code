@@ -676,8 +676,7 @@ abstract class ChessGameLayout extends ChessGameResults {
                         },
                         "Start Game", this::onStartGamePressed, true, true);
             } else {
-                themedGameHistoryPanel.setFooterActions(resetLabel(), this::confirmResetBoard,
-                        "Game Review", this::onReviewButton, true, canReviewGame());
+                setPlayedFooter(canReviewGame());
             }
             themedGameHistoryPanel.refresh();
         }

@@ -160,6 +160,7 @@ final class PlayerCard {
                     if (!record.isVisible()) {
                         record.setVisible(true);
                         record.setBorder(new EmptyBorder(0, AcctKit.s(2), AcctKit.s(6), 0));
+                        AcctKit.row(record);
                         SwingUtilities.invokeLater(() -> { w.pack(); });
                     }
                 }
@@ -192,6 +193,7 @@ final class PlayerCard {
                         since.setText("Member since " + AcctKit.monthYear(created));
                         dates.setVisible(true);
                         dates.setBorder(new EmptyBorder(0, AcctKit.s(2), AcctKit.s(10), AcctKit.s(2)));
+                        AcctKit.row(dates);             // its height again, now that it has words (not cut off)
                     }
                     if (visible && p.containsKey("w")) {
                         long wins = FirebaseLink.num(p.get("w"), 0), losses = FirebaseLink.num(p.get("l"), 0),
@@ -271,6 +273,7 @@ final class PlayerCard {
                                     + AcctKit.monthYear(t) + "</html>");
                             dates.setVisible(true);
                             dates.setBorder(new EmptyBorder(0, AcctKit.s(2), AcctKit.s(10), AcctKit.s(2)));
+                            AcctKit.row(dates);         // its height again, now that it has words (not cut off)
                         }
                     } else if (r[1]) {
                         friend.setText("Request sent");
@@ -468,7 +471,7 @@ final class PlayerCard {
             int i = 0;
             for (java.util.Map.Entry<String, String> e : blocked.entrySet()) {
                 PopKit.Row[] rowRef = new PopKit.Row[1];
-                ResultCard.Btn un = PopKit.dark("Unblock", () -> {
+                ResultCard.Btn un = PopKit.soft("Unblock", () -> {
                     Moderation.setBlocked(e.getKey(), e.getValue(), false);
                     // the row slides out to the right and the list closes the gap
                     rowRef[0].leave(() -> { if (Moderation.blockedPlayers().isEmpty()) fill[0].run(); });
@@ -489,7 +492,7 @@ final class PlayerCard {
         well.putClientProperty(PopKit.OWN_INTRO, Boolean.TRUE);
         PopKit.Frame frame = new PopKit.Frame(PopKit.u(460), PopKit.Glyph.BAN, null, "Blocked players",
                 "Everyone you've blocked.", well,
-                PopKit.row(PopKit.gold("Done", d::dispose)), d::dispose);
+                PopKit.row(PopKit.gold("Done", d::dispose)), d::dispose).light();
         PopKit.show(d, frame, owner);
     }
 

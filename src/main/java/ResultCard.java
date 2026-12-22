@@ -490,6 +490,7 @@ final class ResultCard extends JPanel {
             dots = 0;
             busyStart = System.nanoTime();
             setText(base);
+            AcctKit.inputsBusy(this, true);              // the boxes beside it grey out meanwhile
             busy = new Timer(30, e -> {
                 int d = (int) ((System.nanoTime() - busyStart) / 380_000_000L) % 4;
                 if (d != dots) {
@@ -502,6 +503,7 @@ final class ResultCard extends JPanel {
         }
 
         void stopBusy() {
+            if (busy != null) AcctKit.inputsBusy(this, false);
             if (busy != null) busy.stop();
             busy = null;
             busyBase = null;

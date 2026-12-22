@@ -327,7 +327,7 @@ public class AchievementsScreen extends JPanel {
             g2.setFont(MainMenu.variantDisplayFont(z(46f)));
             String count = done + " / " + total;
             FontMetrics cm = g2.getFontMetrics();
-            g2.setColor(INK);
+            g2.setColor(Color.WHITE);   // the stars count, white on the blue sky
             g2.drawString(count, w - cm.stringWidth(count), by - z(16));
             g2.setColor(UiTheme.c(225, 218, 204));
             g2.fillRoundRect(bx, by, bw, bh, bh, bh);

@@ -176,7 +176,35 @@ final class Sanctions {
             myHistory = history(me);
         } catch (Exception ignored) {
         }
+        applyToMe(me);
         fire();
+    }
+
+    /**
+     * A new punishment that took the picture or reset the name: this copy of the game drops
+     * the picture it still has in memory and fetches the new name, straight away (not only
+     * after a restart). Each punishment does it once.
+     */
+    private static void applyToMe(String me) {
+        String key = "applied:" + me;
+        long done = SEEN.getLong(key, -1);
+        long newest = 0;
+        boolean picture = false, name = false;
+        for (Sanction s : myHistory) {
+            newest = Math.max(newest, s.start);
+            if (done >= 0 && s.start > done) {
+                picture |= s.removePicture;
+                name |= s.rename;
+            }
+        }
+        if (newest > done) {
+            SEEN.putLong(key, newest);
+            try { SEEN.flush(); } catch (Exception ignored) { }
+        }
+        // (the first time on this computer: what's on the account is already current)
+        if (done < 0 || !(picture || name)) return;
+        boolean p = picture, n = name;
+        SwingUtilities.invokeLater(() -> AccountPopup.punishmentApplied(p, n));
     }
 
     private static void fire() {
@@ -304,6 +332,9 @@ final class Sanctions {
         }
         if ("admin".equals(by)) {
             if (s.rename) {
+                // the name it had, so it can't simply be put back (and returns on an undo)
+                Object old = FirebaseLink.get("players/" + uid + "/name");
+                if (old instanceof String && !((String) old).isBlank()) FirebaseLink.put("restrictions/" + uid + "/oldName", old);
                 FirebaseLink.put("restrictions/" + uid + "/mustRename", true);
                 FirebaseLink.put("players/" + uid + "/name", "Player " + (1000 + new java.util.Random().nextInt(9000)));
             }
@@ -315,7 +346,14 @@ final class Sanctions {
                 reset.put("players/" + uid + "/d", 0);
                 FirebaseLink.update(reset);
             }
-            if (s.removePicture) FirebaseLink.delete("avatars/" + uid);
+            if (s.removePicture) {
+                FirebaseLink.delete("avatars/" + uid);
+                // no new picture for a while (the database holds them to it too)
+                long lock = Math.max(FirebaseLink.num(r.get("pictureUntil"), 0), now + PICTURE_LOCK);
+                FirebaseLink.put("restrictions/" + uid + "/pictureUntil", lock);
+            }
+            // everyone showing this player (mid-game too) fetches the name and picture again
+            if (s.rename || s.removePicture || s.resetRating) bumpProfile(uid);
         }
         if (uid.equals(FirebaseLink.accountId())) reloadMine();
         return s;
@@ -326,6 +364,9 @@ final class Sanctions {
      * out again from what's left.
      */
     static void undo(String uid, String sanctionId) throws java.io.IOException {
+        Sanction gone = null;
+        try { gone = Sanction.from(sanctionId, FirebaseLink.asMap(FirebaseLink.get("sanctions/" + uid + "/" + sanctionId))); }
+        catch (Exception ignored) { }
         FirebaseLink.delete("sanctions/" + uid + "/" + sanctionId);
         List<Sanction> left = history(uid);
         long now = now();
@@ -339,7 +380,47 @@ final class Sanctions {
         for (Map.Entry<String, Long> e : ends.entrySet()) {
             r.put("restrictions/" + uid + "/" + e.getKey(), e.getValue() > 0 ? e.getValue() : null);
         }
+        // the picture lock: only as long as a picture punishment that's left still asks for
+        long pictureEnd = 0;
+        boolean renameLeft = false;
+        for (Sanction s : left) {
+            if (s.removePicture) pictureEnd = Math.max(pictureEnd, s.start + PICTURE_LOCK);
+            renameLeft |= s.rename;
+        }
+        r.put("restrictions/" + uid + "/pictureUntil", pictureEnd > now ? pictureEnd : null);
         FirebaseLink.update(r);
+        // a name reset taken back: the old name returns (if it still passes the name rules)
+        if (gone != null && gone.rename && !renameLeft) {
+            Map<String, Object> rest = FirebaseLink.asMap(FirebaseLink.get("restrictions/" + uid));
+            Object old = rest.get("oldName");
+            if (old instanceof String) {
+                try { FirebaseLink.put("players/" + uid + "/name", old); } catch (Exception ignored) { }
+            }
+            Map<String, Object> clear = new LinkedHashMap<>();
+            clear.put("restrictions/" + uid + "/oldName", null);
+            clear.put("restrictions/" + uid + "/mustRename", null);
+            FirebaseLink.update(clear);
+        }
+        if (gone != null && (gone.rename || gone.removePicture || gone.resetRating)) bumpProfile(uid);
+    }
+
+    /** How long a player can't put up a new picture after one was removed. */
+    static final long PICTURE_LOCK = 7 * Offense.DAY;
+
+    /** Tells every copy of the game showing this player to fetch their name and picture again. */
+    private static void bumpProfile(String uid) {
+        try { FirebaseLink.put("players/" + uid + "/pv", now()); }
+        catch (Exception e) { System.err.println("Couldn't tell others about the profile change: " + e.getMessage()); }
+    }
+
+    /** Until when this account can't change its picture (0 = it can). */
+    static long pictureLockedUntil() { long u = until("pictureUntil"); return u > now() ? u : 0; }
+
+    /** Whether {@code name} is the name a moderator reset (it can't be taken again). */
+    static boolean isResetName(String name) {
+        Object old = mine.get("oldName");
+        return old instanceof String && name != null
+                && ((String) old).trim().replaceAll("\\s+", " ").equalsIgnoreCase(name.trim().replaceAll("\\s+", " "));
     }
 
     /** The game's own punishments (spam, swearing, links in the chat...): the player's own computer gives them. */

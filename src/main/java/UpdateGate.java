@@ -75,8 +75,11 @@ final class UpdateGate {
                 return false;
             };
             BigPopup.show(frame, BigPopup.Tone.PRIMARY, BigPopup.Icon.INFO, "Update required",
-                    "Scaccomatto " + latest + " is out. This version (" + AppVersion.CURRENT
-                            + ") can't be used any more. Download the new one to keep playing.",
+                    AppVersion.sameShown(latest)
+                            ? "A fixed copy of Scaccomatto " + AppVersion.CURRENT + " is out. "
+                                    + "Download it to keep playing."
+                            : "Scaccomatto " + AppVersion.shown(latest) + " is out. This version ("
+                                    + AppVersion.CURRENT + ") can't be used any more. Download the new one to keep playing.",
                     null, new String[] {"Quit", "Download"}, 1, -1, o);
         } finally {
             showing = false;

@@ -212,6 +212,24 @@ final class SanctionPanel {
      * The time left, counting down: one big "0:58:12" under a day, days / hours / minutes /
      * seconds tiles for longer, "Permanent" for a punishment that doesn't end.
      */
+    /**
+     * Redraws {@code c} exactly when the countdown's second changes. (A plain one-second timer
+     * drifts against the clock, so now and then two seconds passed between redraws and the
+     * count jumped by two.)
+     */
+    private static Timer secondTicker(Sanctions.Sanction s, JComponent c) {
+        long[] shown = {-1};
+        Timer t = new Timer(50, ev -> {
+            long sec = Math.max(0, s.until - System.currentTimeMillis()) / 1000;
+            if (sec != shown[0]) {
+                shown[0] = sec;
+                c.repaint();
+            }
+        });
+        t.setCoalesce(true);
+        return t;
+    }
+
     private static final class TimeLeft extends JComponent {
         private final Sanctions.Sanction s;
         private Timer tick;
@@ -266,7 +284,7 @@ final class SanctionPanel {
             addHierarchyListener(e -> {
                 if ((e.getChangeFlags() & HierarchyEvent.SHOWING_CHANGED) == 0) return;
                 if (isShowing() && s.until < Sanctions.PERMANENT) {
-                    if (tick == null) tick = new Timer(1000, ev -> repaint());
+                    if (tick == null) tick = secondTicker(s, this);
                     tick.start();
                 } else if (tick != null) {
                     tick.stop();
@@ -342,6 +360,7 @@ final class SanctionPanel {
         FieldCheck.attach(box, t -> {
             if (NameRules.inappropriateWord(t) != null) return "Swear or offensive word";
             if (NameRules.isReserved(t)) return "Reserved name";
+            if (Sanctions.isResetName(t)) return "That's the name that was reset";
             return null;
         }, t -> NameRules.profileNameProblem(t) == null ? null : "2-30 characters, with a letter or number");
         AcctKit.ProblemNote problem = new AcctKit.ProblemNote();
@@ -370,7 +389,7 @@ final class SanctionPanel {
                         Sanctions.renamed();
                         return null;
                     } catch (Exception e) {
-                        return e.getMessage() == null ? "Couldn't save it. Try again." : e.getMessage();
+                        return Friendly.of(e, "Couldn't save it. Try again.");
                     }
                 }
                 @Override protected void done() {
@@ -408,7 +427,7 @@ final class SanctionPanel {
             addHierarchyListener(e -> {
                 if ((e.getChangeFlags() & HierarchyEvent.SHOWING_CHANGED) == 0) return;
                 if (isShowing() && s.kind != Offense.Kind.WARNING && s.until < Sanctions.PERMANENT) {
-                    if (tick == null) tick = new Timer(1000, ev -> repaint());
+                    if (tick == null) tick = secondTicker(s, this);
                     tick.start();
                 } else if (tick != null) {
                     tick.stop();

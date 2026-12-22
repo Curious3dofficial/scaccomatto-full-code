@@ -140,6 +140,36 @@ final class AccountPopup {
         return signedIn == null ? null : signedIn.avatar;
     }
 
+    /**
+     * A punishment just took this account's picture and/or reset its name: the picture goes
+     * from this copy of the game at once (the menu button, the game, the account panel), and
+     * the new name is fetched.
+     */
+    static void punishmentApplied(boolean pictureRemoved, boolean renamed) {
+        if (signedIn == null) return;
+        if (pictureRemoved && signedIn.avatar != null) {
+            signedIn.avatar = null;
+            avatarChanged();
+        }
+        AccountApiClient.Session session = AccountSession.get();
+        if (!renamed || session == null) return;
+        new SwingWorker<AccountApiClient.Profile, Void>() {
+            @Override protected AccountApiClient.Profile doInBackground() throws Exception {
+                return API.getProfile(session.token());
+            }
+            @Override protected void done() {
+                try {
+                    AccountApiClient.Profile fresh = get();
+                    AccountSession.updateProfile(fresh);
+                    if (signedIn != null) signedIn = toProfile(fresh, signedIn.avatar);
+                    avatarChanged();                 // (the menu's account button shows the name's letter)
+                } catch (Exception ignored) {
+                    // the name shows after the next sign-in
+                }
+            }
+        }.execute();
+    }
+
     private static void avatarChanged() {
         for (Runnable r : AVATAR_LISTENERS) {
             try {
@@ -276,9 +306,7 @@ final class AccountPopup {
     }
 
     private static String fullError(Throwable t) {
-        String m = t.getMessage();
-        if (m == null || m.isBlank()) return "Something went wrong. Please try again.";
-        return m;
+        return Friendly.of(t);                       // never Java's own words ("HTTP connect timed out")
     }
 
     // =====================================================================
@@ -1656,6 +1684,7 @@ final class AccountPopup {
                 gb.translate(x - AcctKit.s(3), y - AcctKit.s(3));
                 JComponent fake = new JComponent() { };
                 fake.setSize(bw + AcctKit.s(6), bh + AcctKit.s(6));
+                fake.putClientProperty(AcctKit.DIM, getClientProperty(AcctKit.DIM));   // greyed while checking
                 float gw = waving ? Math.max(0f, Math.min(1f, wave.value() * 9f - i * 1.1f)) : 0f;
                 float hop = (float) Math.sin(gw * Math.PI) * AcctKit.s(6);
                 gb.translate(0, -hop);
@@ -1988,6 +2017,11 @@ final class AccountPopup {
         scroll.setOpaque(false);
         scroll.getViewport().setOpaque(false);
         scroll.getVerticalScrollBar().setUnitIncrement(AcctKit.s(24));
+        // the app's slim rounded bar (dark on these white pages), not the system's one
+        scroll.putClientProperty(PopKit.LIGHT, Boolean.TRUE);
+        scroll.getVerticalScrollBar().setOpaque(false);
+        scroll.getVerticalScrollBar().setPreferredSize(new Dimension(PopKit.u(10), 10));
+        scroll.getVerticalScrollBar().setUI(new PopKit.SlimBar());
         scroll.setAlignmentX(Component.LEFT_ALIGNMENT);
         scroll.setPreferredSize(new Dimension(CONTENT_W, height));
         scroll.setMinimumSize(new Dimension(0, height));
@@ -2001,6 +2035,9 @@ final class AccountPopup {
             setOpaque(false);
             setLayout(new BoxLayout(this, BoxLayout.Y_AXIS));
             putClientProperty(PopupCentring.KEEP_ALIGNMENT, Boolean.TRUE);
+        }
+        @Override protected void paintChildren(Graphics g) {
+            AcctKit.paintRevealed(this, g, super::paintChildren);   // what loaded, uncovered by the light
         }
         @Override public Dimension getPreferredScrollableViewportSize() { return getPreferredSize(); }
         @Override public int getScrollableUnitIncrement(Rectangle r, int o, int d) { return AcctKit.s(24); }
@@ -2121,12 +2158,12 @@ final class AccountPopup {
                         AcctKit.ListBox box = new AcctKit.ListBox();
                         for (Friends.Friend f : group) box.add(friendItem(f, now));
                         list.add(box);
-                        box.animateIn();
                     }
                 } catch (Exception ex) {
                     loading.setText("Couldn't load your friends. " + FirebaseLink.friendlyError(ex));
                     list.add(loading);
                 }
+                AcctKit.shimmerReveal(list, 0);
                 list.revalidate();
                 list.repaint();
             }
@@ -2303,7 +2340,6 @@ final class AccountPopup {
                             box.add(row);
                         }
                         list.add(box);
-                        box.animateIn();
                     }
                     if (!out.isEmpty()) {
                         list.add(AcctKit.section("You sent"));
@@ -2320,12 +2356,12 @@ final class AccountPopup {
                             box.add(row);
                         }
                         list.add(box);
-                        box.animateIn();
                     }
                 } catch (Exception ex) {
                     loading.setText("Couldn't load your requests. " + FirebaseLink.friendlyError(ex));
                     list.add(loading);
                 }
+                AcctKit.shimmerReveal(list, 0);
                 list.revalidate();
                 list.repaint();
             }
@@ -2387,6 +2423,7 @@ final class AccountPopup {
             }
             @Override protected void done() {
                 if (!isCurrent(p)) return;
+                int revealTop = loading.getY();
                 list.remove(loading);
                 java.util.Map<String, String> blocked;
                 try { blocked = get(); } catch (Exception ex) { blocked = java.util.Collections.emptyMap(); }
@@ -2407,8 +2444,8 @@ final class AccountPopup {
                         box.add(row);
                     }
                     list.add(box);
-                    box.animateIn();
                 }
+                AcctKit.shimmerReveal(list, revealTop);
                 list.revalidate();
                 list.repaint();
             }
@@ -2844,7 +2881,7 @@ final class AccountPopup {
                     if (dialog != null && dialog.isShowing()) AcctKit.fit(dialog);
                 };
                 show.run();
-                for (Component c : list.getComponents()) if (c instanceof AcctKit.ListBox) ((AcctKit.ListBox) c).animateIn();
+                AcctKit.shimmerReveal(list, 0);                 // uncovered by the light, not each row on its own
                 Timer debounce = new Timer(140, e -> show.run());
                 debounce.setRepeats(false);
                 search.getDocument().addDocumentListener(new javax.swing.event.DocumentListener() {
@@ -3040,6 +3077,14 @@ final class AccountPopup {
     // =====================================================================
     private void pickAvatar(Profile me, boolean onEditPage) {
         SoundManager.playExtraSound("tap.wav");
+        long locked = Sanctions.pictureLockedUntil();
+        if (locked > 0) {
+            // a picture was removed by a moderator: no new one until the lock ends
+            BigPopup.info(dialog, BigPopup.Tone.PRIMARY, BigPopup.Icon.INFO, "Picture locked",
+                    "A moderator removed your profile picture. You can add a new one from "
+                            + Sanctions.endDate(locked) + ".", "OK");
+            return;
+        }
         Window fo = BigPopup.realOwner(dialog);      // the app window while Account is shown inside it
         FileDialog chooser = fo instanceof Frame ? new FileDialog((Frame) fo, "Choose a profile picture", FileDialog.LOAD)
                 : new FileDialog((Dialog) fo, "Choose a profile picture", FileDialog.LOAD);
@@ -3425,9 +3470,9 @@ final class AccountPopup {
                         if (how == AccountApiClient.DeleteEmail.NONE) API.deleteNow();   // no email service in this build
                         return new Object[] {email, how};
                     } catch (AccountApiClient.ApiException e) {
-                        return new Object[] {null, e.getMessage()};
+                        return new Object[] {null, Friendly.of(e)};
                     } catch (Exception e) {
-                        return new Object[] {null, e.getMessage() == null ? "Something went wrong. Try again." : e.getMessage()};
+                        return new Object[] {null, Friendly.of(e)};
                     } finally {
                         java.util.Arrays.fill(typed, '\0');
                     }
@@ -3526,9 +3571,9 @@ final class AccountPopup {
                         API.deleteWithCode(typed);
                         return null;
                     } catch (AccountApiClient.ApiException e) {
-                        return e.getMessage();
+                        return Friendly.of(e);
                     } catch (Exception e) {
-                        return e.getMessage() == null ? "Something went wrong. Try again." : e.getMessage();
+                        return Friendly.of(e);
                     }
                 }
                 @Override protected void done() {
@@ -3629,7 +3674,7 @@ final class AccountPopup {
                 } catch (InterruptedException ie) {
                     return;
                 } catch (Exception ex) {
-                    String m = ex.getMessage() == null ? "Something went wrong." : ex.getMessage();
+                    String m = Friendly.of(ex);
                     SwingUtilities.invokeLater(() -> {
                         status.setText("Not deleted: " + m);
                         status.setForeground(AcctKit.RED_TEXT);
@@ -3676,7 +3721,7 @@ final class AccountPopup {
                         API.sendDeleteConfirmation();
                         return null;
                     } catch (Exception ex) {
-                        return ex.getMessage() == null ? "Couldn't send it. Try again." : ex.getMessage();
+                        return Friendly.of(ex, "Couldn't send it. Try again.");
                     }
                 }
                 @Override protected void done() {
@@ -3804,6 +3849,7 @@ final class AccountPopup {
             if (n.codePointCount(0, n.length()) > 30) return "30 characters at most";
             if (NameRules.profileNameProblem(n) != null && NameRules.inappropriateWord(n) != null) return "Swear or offensive word";
             if (NameRules.isReserved(n)) return "Reserved name";
+            if (Sanctions.isResetName(n)) return "That name was reset by a moderator";
             String p = NameRules.profileNameProblem(n);
             if (p != null && p.contains("hidden")) return "No hidden characters";
             return null;
@@ -4274,7 +4320,8 @@ final class AccountPopup {
                 @Override public void mousePressed(MouseEvent e) {
                     floodX = e.getX();
                     floodY = e.getY();
-                    if (Btn.this.errorText != null) AcctKit.shake(Btn.this);   // still not right: another shake
+                    if (Btn.this.errorText != null && Btn.this.retryable) Btn.this.clearRed();   // a connection problem: just try again
+                    else if (Btn.this.errorText != null) AcctKit.shake(Btn.this);   // still not right: another shake
                 }
             });
             getModel().addChangeListener(e -> {
@@ -4380,7 +4427,10 @@ final class AccountPopup {
             AcctKit.later(150, () -> AcctKit.shake(this));
             // goes back by itself after a moment (unless a note under it explains more)
             if (warnTimer != null) warnTimer.stop();
-            warnTimer = new Timer(2200, e -> { if (note == null || !note.isVisible()) clearError(); });
+            warnTimer = new Timer(2200, e -> {
+                if (retryable) clearRed();                   // nothing to fix: it can be pressed again
+                else if (note == null || !note.isVisible()) clearError();
+            });
             warnTimer.setRepeats(false);
             warnTimer.start();
             repaint();
@@ -4400,6 +4450,19 @@ final class AccountPopup {
             floodX = getWidth() / 2f;           // shrinks back into the middle
             floodY = getHeight() / 2f;
             warn.to(0f, 280);
+        }
+
+        /** The last failure was the connection, not what was typed (it can simply be tried again). */
+        private boolean retryable;
+
+        /** Back to normal so it can be pressed again; the note under it stays to explain. */
+        private void clearRed() {
+            if (errorText == null) return;
+            errorText = null;
+            if (warnTimer != null) warnTimer.stop();
+            redOut();
+            setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+            repaint();
         }
 
         void clearError() {
@@ -4454,6 +4517,7 @@ final class AccountPopup {
         void runTask(String text, java.util.concurrent.Callable<Object[]> work,
                 java.util.function.Consumer<Object[]> onDone) {
             SoundManager.playExtraSound("tap.wav");
+            clearError();                                // a fresh try: the old warning and note go
             busy = true;
             busyText = text;
             busyStart = System.nanoTime();
@@ -4461,6 +4525,7 @@ final class AccountPopup {
             setCursor(Cursor.getDefaultCursor());
             busyTimer = AnimationTiming.createUiTimer(e -> repaint());
             busyTimer.start();
+            AcctKit.inputsBusy(this, true);              // the boxes beside it grey out meanwhile
             new SwingWorker<Object[], Void>() {
                 @Override
                 protected Object[] doInBackground() throws Exception {
@@ -4471,6 +4536,7 @@ final class AccountPopup {
                 protected void done() {
                     busyTimer.stop();
                     busy = false;
+                    AcctKit.inputsBusy(Btn.this, false);
                     setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
                     repaint();
                     try {
@@ -4479,6 +4545,7 @@ final class AccountPopup {
                     } catch (Exception e) {
                         Throwable cause = e instanceof java.util.concurrent.ExecutionException
                                 && e.getCause() != null ? e.getCause() : e;
+                        retryable = !(cause instanceof AccountApiClient.ApiException);
                         setError(shortError(cause));
                         showNote(fullError(cause));
                     }

@@ -81,7 +81,7 @@
           ".validate": "newData.isString() && (data.exists() ? newData.val() === data.val() : newData.parent().parent().parent().child('usernames/' + newData.val().toLowerCase()).val() === $uid)"
         },
         "name": {
-          ".validate": "newData.isString() && newData.val().length >= 2 && newData.val().length <= 30 && !newData.val().toLowerCase().matches(/.*(fuck|cunt|nigg|fagg|whore|slut|bitch|rapist|retard|hitler|pussy|penis|dildo|porn|chutiya|madarchod|behenchod|bhenchod|blyat|pidor).*/)"
+          ".validate": "newData.isString() && newData.val().length >= 2 && newData.val().length <= 30 && !newData.val().toLowerCase().matches(/.*(fuck|cunt|nigg|fagg|whore|slut|bitch|rapist|retard|hitler|pussy|penis|dildo|porn|chutiya|madarchod|behenchod|bhenchod|blyat|pidor).*/) && (auth.uid !== $uid || newData.val() === data.val() || !root.child('restrictions/' + $uid + '/oldName').exists() || newData.val().toLowerCase() !== root.child('restrictions/' + $uid + '/oldName').val().toLowerCase())"
         },
         "created": {
           ".validate": "data.exists() ? newData.val() === data.val() : newData.val() === now"
@@ -103,6 +103,9 @@
         },
         "country": {
           ".validate": "newData.isString() && newData.val().matches(/^[A-Z][A-Z]$/)"
+        },
+        "pv": {
+          ".validate": "newData.isNumber() && (root.child('admins/' + auth.uid).exists() || newData.val() === data.val())"
         },
         "$other": {
           ".validate": false
@@ -144,7 +147,7 @@
     "avatars": {
       "$uid": {
         ".read": "auth != null",
-        ".write": "(auth != null && !root.child('banned/' + auth.uid).exists() && auth.uid === $uid && (!newData.exists() || (auth.token.email_verified === true || auth.token.firebase.sign_in_provider === 'google.com'))) || (auth != null && root.child('admins/' + auth.uid).exists() && !newData.exists())",
+        ".write": "(auth != null && !root.child('banned/' + auth.uid).exists() && auth.uid === $uid && (!newData.exists() || ((auth.token.email_verified === true || auth.token.firebase.sign_in_provider === 'google.com') && (!root.child('restrictions/' + $uid + '/pictureUntil').exists() || root.child('restrictions/' + $uid + '/pictureUntil').val() <= now)))) || (auth != null && root.child('admins/' + auth.uid).exists() && !newData.exists())",
         ".validate": "newData.isString() && newData.val().length < 60000"
       }
     },
@@ -379,6 +382,12 @@
         "mustRename": {
           ".write": "auth != null && auth.uid === $uid && newData.val() === false",
           ".validate": "newData.isBoolean()"
+        },
+        "pictureUntil": {
+          ".validate": "newData.isNumber()"
+        },
+        "oldName": {
+          ".validate": "newData.isString() && newData.val().length <= 60"
         },
         "$other": {
           ".validate": false

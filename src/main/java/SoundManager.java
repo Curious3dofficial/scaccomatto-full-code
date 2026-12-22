@@ -101,6 +101,8 @@ public class SoundManager {
             if (stopped) return;
             Clip c = clip;
             if (c == null || ms <= 0) { stop(); return; }
+            java.util.concurrent.ScheduledFuture<?> rising = FADE_INS.remove(c);
+            if (rising != null) rising.cancel(false);        // still fading in: the fade-out takes over
             final float from = targetVolume;
             final long startedAt = System.nanoTime();
             // On its own little timer thread, not the screen's: while a board is being built
@@ -820,19 +822,32 @@ public class SoundManager {
         float target = Math.max(0f, Math.min(1f, targetVolume));
         int duration = Math.max(1, fadeInMs);
         setClipVolume(clip, 0.01f);
-        javax.swing.Timer fadeTimer = AnimationTiming.createUiTimer(null);
         long startedAtNanos = System.nanoTime();
-        fadeTimer.addActionListener(e -> {
-            float t = AnimationTiming.progress(startedAtNanos, duration);
-            float eased = (float) (0.5 - 0.5 * Math.cos(Math.PI * t));
-            setClipVolume(clip, Math.max(0.01f, target * eased));
-            if (t >= 1f) {
-                setClipVolume(clip, target);
-                fadeTimer.stop();
+        // on the music's own timer thread (like the fade-out), not the screen's: coming back
+        // from a board the screen is busy for a moment, and a fade tied to it jumped straight
+        // to full volume
+        java.util.concurrent.atomic.AtomicReference<java.util.concurrent.ScheduledFuture<?>> task =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        task.set(FADER.scheduleAtFixedRate(() -> {
+            try {
+                float t = Math.min(1f, (System.nanoTime() - startedAtNanos) / 1_000_000f / duration);
+                float eased = (float) (0.5 - 0.5 * Math.cos(Math.PI * t));
+                setClipVolume(clip, Math.max(0.01f, target * eased));
+                if (t >= 1f || !clip.isOpen()) {
+                    if (clip.isOpen()) setClipVolume(clip, target);
+                    FADE_INS.remove(clip);
+                    java.util.concurrent.ScheduledFuture<?> f = task.get();
+                    if (f != null) f.cancel(false);
+                }
+            } catch (Throwable ignored) {
             }
-        });
-        fadeTimer.start();
+        }, 5, 10, java.util.concurrent.TimeUnit.MILLISECONDS));
+        FADE_INS.put(clip, task.get());
     }
+
+    /** Tracks still fading in (a fade-out of the same track stops its fade-in first). */
+    private static final java.util.Map<Clip, java.util.concurrent.ScheduledFuture<?>> FADE_INS =
+            java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
 
     private static Process startMP3Process(File file) {
         return startMP3Process(file, 1.0f);

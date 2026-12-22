@@ -96,7 +96,52 @@ abstract class ChessGameOnline extends ChessGameSpells {
             networkManager = null;
         }
         chatEvent(who + " left the game");
+        if (opponentProfileWatch != null) opponentProfileWatch.stop();
+        opponentProfileWatch = null;
         if (openResultWindow != null) openResultWindow.setOpponentLeft();
+        updateReviewButton();                       // the Rematch button under the moves greys out
+    }
+
+    /** Greys / ungreys the buttons under the moves (Game Review, Rematch). */
+    abstract void updateReviewButton();
+
+    /**
+     * A moderator renamed the opponent or took their picture mid-game: their new name and
+     * picture (or letter) show straight away.
+     */
+    void watchOpponentProfile(String uid) {
+        if (opponentProfileWatch != null) opponentProfileWatch.stop();
+        boolean[] first = {true};
+        opponentProfileWatch = FirebaseLink.listen("players/" + uid + "/pv", (path, data) -> {
+            if (first[0]) { first[0] = false; return; }           // (what it is now: nothing changed)
+            SwingUtilities.invokeLater(() -> opponentProfileChanged(uid));
+        }, null);
+    }
+
+    private void opponentProfileChanged(String uid) {
+        if (!onlineMode || !uid.equals(opponentPictureUid)) {
+            if (opponentProfileWatch != null) opponentProfileWatch.stop();
+            opponentProfileWatch = null;
+            return;
+        }
+        opponentPicture = null;                  // asked again (gone now, if it was removed)
+        opponentPictureAsked = false;
+        opponentPictureTries = 0;
+        refreshPlayerRows();
+        Thread t = new Thread(() -> {
+            Object n;
+            try { n = FirebaseLink.get("players/" + uid + "/name"); } catch (Exception e) { return; }
+            if (!(n instanceof String)) return;
+            SwingUtilities.invokeLater(() -> {
+                if (!uid.equals(opponentPictureUid)) return;
+                knownOpponentName = (String) n;
+                setupPlayerLabels();
+                if (chatPanel != null) chatPanel.setOpponentName(opponentChatName());
+                refreshPlayerRows();
+            });
+        }, "opponent-profile");
+        t.setDaemon(true);
+        t.start();
     }
 
     void requestOnlineRematch() {
@@ -143,6 +188,7 @@ abstract class ChessGameOnline extends ChessGameSpells {
         chatEvent(opponentChatName() + " declined the rematch");
         rematchRequested = false;
         if (openResultWindow != null) openResultWindow.setRematchWaiting(false);
+        updateReviewButton();                       // Rematch can be asked again
     }
 
     void startOnlineRematch() {
@@ -500,6 +546,7 @@ abstract class ChessGameOnline extends ChessGameSpells {
             opponentPicture = null;
             opponentPictureAsked = false;
             opponentPictureTries = 0;
+            watchOpponentProfile(current);
         }
         if (!opponentPictureAsked && current != null) {
             opponentPictureAsked = true;

@@ -278,6 +278,11 @@ public class OnlinePanel extends JPanel {
     }
 
     private boolean entranceRunning;
+
+    /** The tiles only take clicks once the screen has finished sliding in (and isn't leaving). */
+    private boolean settled() {
+        return !entranceRunning && !exiting;
+    }
     private Runnable afterEntrance;
 
     /** Runs once the screen's entrance animation has finished (straight away if it has). */
@@ -1012,7 +1017,7 @@ public class OnlinePanel extends JPanel {
         privateGame.setMaximumSize(new Dimension(Integer.MAX_VALUE, TILE_HEIGHT));
         privateGame.setPreferredSize(new Dimension(contentWidth, TILE_HEIGHT));
         privateGame.setAlignmentX(Component.LEFT_ALIGNMENT);
-        privateGame.addActionListener(event -> showPrivateGameDialog());
+        privateGame.addActionListener(event -> { if (settled()) showPrivateGameDialog(); });
         privateGameTile = privateGame;
         body.add(privateGame);
         body.add(Box.createVerticalStrut(14));
@@ -1030,6 +1035,7 @@ public class OnlinePanel extends JPanel {
         // behavior, and what keeps the two sections from ever being open
         // at once and overflowing the card's fixed height.
         timeControlHeader.addActionListener(event -> {
+            if (!settled()) return;
             timeControlExpanded = !timeControlExpanded;
             timeControlReveal.setOpen(timeControlExpanded);
             timeControlHeader.setExpanded(timeControlExpanded);
@@ -1053,6 +1059,7 @@ public class OnlinePanel extends JPanel {
         // variant + time control and join it -- or, if there isn't one,
         // open one and wait for someone else to find it. Tap again to stop.
         joinGameHeader.addActionListener(event -> {
+            if (!settled()) return;
             // banned from Join Game: the tile is locked; tapping it says why and for how long
             if (!matchmaking && Sanctions.searchBannedUntil() > 0) {
                 SanctionPanel.showBan(SwingUtilities.getWindowAncestor(this));
@@ -1382,7 +1389,7 @@ public class OnlinePanel extends JPanel {
             port = net.hostGame(code, createNetworkListener(gameRef, pendingEvents, true));
         } catch (java.io.IOException e) {
             net = null;
-            setStatus("Couldn't start hosting: " + e.getMessage());
+            setStatus("Couldn't start hosting. " + Friendly.of(e));
             return false;
         }
         lobbyAdvertiser = LocalLobbyDiscovery.advertise(LocalLobbyDiscovery.Lobby.create(
@@ -1738,7 +1745,7 @@ public class OnlinePanel extends JPanel {
             try {
                 lobby = LocalLobbyDiscovery.findByCode(code, 2000);
             } catch (java.io.IOException e) {
-                error = "Couldn't search for games: " + e.getMessage();
+                error = "Couldn't search for games. " + Friendly.of(e);
             }
             if (lobby == null) {
                 try {
@@ -2250,14 +2257,14 @@ public class OnlinePanel extends JPanel {
     }
 
     // "Select Variant" popup: the same 8 variant cards as the left list,
-    // in a 2-column grid, smaller. Picking one selects it and closes the
-    // popup straight away, then runs onPicked.
+    // in a 2-column grid, smaller. Picking one selects it (the popup stays
+    // open); onPicked runs once it's closed.
     private void showVariantPickerDialog(Window owner, Runnable onPicked) {
         BigPopup.InDialog picker = PopKit.dialog(owner, "Variant");
-        JComponent grid = variantTiles(2, picker::dispose);
+        JComponent grid = variantTiles(2, null);   // stays open after a pick; close it with Done or X
         PopKit.Frame frame = new PopKit.Frame(PopKit.u(680), PopKit.Glyph.BOARD, null, "Variant",
                 "Which kind of chess?", grid,
-                PopKit.row(PopKit.soft("Cancel", picker::dispose)), picker::dispose).light();
+                PopKit.row(PopKit.soft("Done", picker::dispose)), picker::dispose).light();
         PopKit.show(picker, frame, owner);
         updateVariantUI();
         if (onPicked != null) onPicked.run();
@@ -2322,18 +2329,18 @@ public class OnlinePanel extends JPanel {
     }
 
     // "Select Time Control" window: the same full list "More settings"
-    // shows (Bullet / Blitz / Rapid / Daily / Custom). Picking anything
-    // closes it straight away and runs onPicked.
+    // shows (Bullet / Blitz / Rapid / Daily / Custom). Picking one doesn't
+    // close it; onPicked runs once it's closed.
     private void showTimePickerDialog(Window owner, Runnable onPicked) {
         BigPopup.InDialog picker = PopKit.dialog(owner, "Time control");
-        JComponent all = timeGrid(6, picker::dispose);
+        JComponent all = timeGrid(6, null);   // stays open after a pick; close it with Done or X
         int maxBody = Math.max(PopKit.u(220), Math.round(owner == null ? 600
                 : owner.getHeight() * 0.92f - PopKit.u(320)));
         JScrollPane scroll = PopKit.scroller(all, maxBody);
         scroll.putClientProperty(PopKit.OWN_INTRO, Boolean.TRUE);
         PopKit.Frame frame = new PopKit.Frame(PopKit.u(680), PopKit.Glyph.CLOCK, null, "Time control",
                 "Pick how long each player gets.", scroll,
-                PopKit.row(PopKit.soft("Cancel", picker::dispose)), picker::dispose).light();
+                PopKit.row(PopKit.soft("Done", picker::dispose)), picker::dispose).light();
         PopKit.show(picker, frame, owner);
         if (onPicked != null) onPicked.run();
     }
@@ -2384,7 +2391,7 @@ public class OnlinePanel extends JPanel {
                 if (i >= presets.length) { grid.add(transparent()); continue; }
                 TimePreset p = presets[i];
                 PopKit.Choice c = new PopKit.Choice(shortTime(p.label)).font(15);
-                c.setPicked(p.label.equals(selectedPreset.label));
+                // nothing is picked when it opens: the gold only shows once you pick
                 // row by row, left to right
                 c.appear(60 + (rowAt + i / cols) * 55 + (i % cols) * 22, fromX, fromX == 0 ? PopKit.uf(10) : 0);
                 group.add(c);
@@ -2416,6 +2423,7 @@ public class OnlinePanel extends JPanel {
         String[] hints = {"min", "sec", "inc"};
         PopKit.Field[] fields = {min, sec, inc};
         for (int i = 0; i < 3; i++) {
+            fields[i].text.putClientProperty(BigPopup.NO_AUTO_FOCUS, Boolean.TRUE);   // no cursor waiting in it
             fields[i].text.setToolTipText(i == 0 ? "Minutes" : i == 1 ? "Seconds" : "Seconds added after each move");
             customRow.add(withHint(fields[i], hints[i]));
         }
@@ -3292,7 +3300,7 @@ public class OnlinePanel extends JPanel {
         updateTimeUI();
         PopKit.Frame frame = new PopKit.Frame(PopKit.u(760), PopKit.Glyph.SWORDS, null, "Challenge " + friendName,
                 "Pick a mode, then a clock: the challenge goes out straight away.", columns,
-                PopKit.row(PopKit.dark("Cancel", panel::dispose)), panel::dispose);
+                PopKit.row(PopKit.soft("Cancel", panel::dispose)), panel::dispose).light();
         frameRef[0] = frame;
         PopKit.show(panel, frame, owner);                        // (blocks until closed)
 

@@ -210,10 +210,28 @@ abstract class ChessGameResults extends ChessGameOnline {
                     : !reviewVariantAllowed() ? "Game Review is for classic chess" : "Finish the game to review it");
             gameReviewBtn.repaint();
         }
-        if (themedGameHistoryPanel != null && gameStarted) {
+        if (themedGameHistoryPanel != null && gameStarted) setPlayedFooter(on);
+    }
+
+    /**
+     * The buttons under the moves once a game is going: Reset (or, once an online game is
+     * over, Rematch) on the left, Game Review on the right.
+     */
+    void setPlayedFooter(boolean reviewOn) {
+        if (themedGameHistoryPanel == null) return;
+        if (onlineMode && !spectateMode && gameFinished) {
+            themedGameHistoryPanel.setFooterActions("Rematch", this::rematchFromPanel,
+                    "Game Review", this::onReviewButton, networkManager != null && !rematchRequested, reviewOn);
+        } else {
             themedGameHistoryPanel.setFooterActions(resetLabel(), this::confirmResetBoard,
-                    "Game Review", this::onReviewButton, true, on);
+                    "Game Review", this::onReviewButton, true, reviewOn);
         }
+    }
+
+    /** Rematch under the moves: the same offer as the game-over card's, then the button greys out. */
+    void rematchFromPanel() {
+        requestOnlineRematch();
+        updateReviewButton();
     }
 
     void onReviewButton() {

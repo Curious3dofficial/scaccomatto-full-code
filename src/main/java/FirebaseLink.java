@@ -113,7 +113,7 @@ final class FirebaseLink {
     static boolean configured() { return API_KEY != null; }
 
     private static final HttpClient HTTP = HttpClient.newBuilder()
-            .connectTimeout(Duration.ofSeconds(8))
+            .connectTimeout(Duration.ofSeconds(12))
             .followRedirects(HttpClient.Redirect.NORMAL)
             .build();
 
@@ -379,7 +379,13 @@ final class FirebaseLink {
     private static Object send(HttpRequest req) throws IOException {
         HttpResponse<String> resp;
         try {
-            resp = HTTP.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            try {
+                resp = HTTP.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            } catch (java.net.http.HttpConnectTimeoutException | java.net.ConnectException first) {
+                // the connection never opened (nothing was sent): one more try before giving up --
+                // a hiccup on a home connection is the usual reason
+                resp = HTTP.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new IOException("interrupted");

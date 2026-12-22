@@ -162,7 +162,9 @@ final class UpdateNotice extends JComponent {
         g.drawString("A new version is out", 22, 38);
         g.setFont(body);
         g.setColor(muted);
-        g.drawString("Scaccomatto " + latest + " (you have " + AppVersion.CURRENT + ")", 22, 64);
+        g.drawString(AppVersion.sameShown(latest)
+                ? "A fixed copy of Scaccomatto " + AppVersion.CURRENT
+                : "Scaccomatto " + AppVersion.shown(latest) + " (you have " + AppVersion.CURRENT + ")", 22, 64);
 
         // Download button
         if (!url.isEmpty()) {

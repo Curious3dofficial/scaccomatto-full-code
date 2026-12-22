@@ -26,6 +26,9 @@ import java.util.List;
  * too long to fit scrolls.
  */
 final class BigPopup {
+    /** On a text box: don't put the cursor in it when the popup opens (you click it to type). */
+    static final String NO_AUTO_FOCUS = "bigPopup.noAutoFocus";
+
     private BigPopup() { }
 
     /** The popup's colour: the badge, the glow and the main button. */
@@ -187,6 +190,8 @@ final class BigPopup {
         java.util.function.Consumer<Handle> onOpen;
         /** Opens without the popup sound (the game-over window: the game already made its sound). */
         boolean silent;
+        /** Always the light card (null: light over the light screens, dark over the game). */
+        Boolean light;
         /** Opens fully at once, no grow/fade (e.g. already there when the loading curtains open). */
         boolean instant;
     }
@@ -270,7 +275,8 @@ final class BigPopup {
         }
         Tone t = tone == null ? Tone.PRIMARY : tone;
         Icon i = icon == null ? Icon.NONE : icon;
-        pendingLight = lightFor(owner);       // light card over the light screens, dark over the game
+        // light card over the light screens, dark over the game (unless the caller says)
+        pendingLight = pendingOptions != null && pendingOptions.light != null ? pendingOptions.light : lightFor(owner);
         String ti = title == null ? "" : title, me = message == null ? "" : message;
         // part of the app's own window (drawn on its top layer); a separate window only when
         // there's no app window to draw in (e.g. before it has opened)
@@ -2692,7 +2698,8 @@ final class BigPopup {
 
         private static javax.swing.text.JTextComponent firstField(Component c) {
             if (c instanceof javax.swing.text.JTextComponent && c.isShowing() && c.isEnabled()
-                    && ((javax.swing.text.JTextComponent) c).isEditable()) return (javax.swing.text.JTextComponent) c;
+                    && ((javax.swing.text.JTextComponent) c).isEditable()
+                    && ((JComponent) c).getClientProperty(NO_AUTO_FOCUS) == null) return (javax.swing.text.JTextComponent) c;
             if (c instanceof Container) {
                 for (Component k : ((Container) c).getComponents()) {
                     javax.swing.text.JTextComponent t = firstField(k);

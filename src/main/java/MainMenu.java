@@ -644,6 +644,10 @@ public class MainMenu extends JFrame implements ActionListener {
                 // behind them, then they split open onto it.
                 // ...and goes straight to the analysis board (skipping the
                 // Analysis pre-game screen).
+                // the music fades out from the click, as the curtains close -- the same as
+                // starting a game (it used to start fading only once they had closed, and
+                // was cut off while the board was built)
+                fadeOutMenuMusicForBoard(MUSIC_TO_BOARD_MS);
                 playCurtainTransition(() -> openSection("START_ANALYSIS"));
             }
 
@@ -2185,8 +2189,7 @@ public class MainMenu extends JFrame implements ActionListener {
                         CrashLog.record(Thread.currentThread(), failure);
                         finishGameLaunchOverlay(null, 0);
                         String detail = failure.getMessage();
-                        GameDialogs.info(this, "Game Startup Error", String.valueOf("The game could not be started."
-                                        + (detail == null || detail.isBlank() ? "" : "\n\n" + detail)));
+                        GameDialogs.info(this, "Couldn't start the game", String.valueOf("Something went wrong opening the game. Please try again."));
                     }
                 })));
     }
@@ -2991,8 +2994,7 @@ public class MainMenu extends JFrame implements ActionListener {
             Throwable failure = runtimeFailure != null ? runtimeFailure : errorFailure;
             if (failure != null) {
                 String detail = failure.getMessage();
-                SwingUtilities.invokeLater(() -> GameDialogs.info(this, "Startup Error", String.valueOf("The screen could not be opened."
-                                + (detail == null || detail.isBlank() ? "" : "\n\n" + detail))));
+                SwingUtilities.invokeLater(() -> GameDialogs.info(this, "Couldn't open that", String.valueOf("Something went wrong opening that screen. Please try again.")));
             }
         }));
     }

@@ -259,7 +259,7 @@ public class AnalysisGame extends JFrame {
         } catch (Exception e) {
             final String why = e.getMessage();
             SwingUtilities.invokeLater(() -> showNotice("Engine unavailable",
-                    "The Argus engine couldn't start, so live analysis is off. " + (why == null ? "" : why)));
+                    "The engine couldn't start, so live analysis is off. Close Scaccomatto and open it again."));
         }
         try {
             positionEvaluator = new PositionEvaluator();
@@ -3633,7 +3633,7 @@ public class AnalysisGame extends JFrame {
                 javax.imageio.ImageIO.write(img, "png", f);
                 shineRef[0].to(1f, 420, this::closeWindow);      // a light sweeps over it, then it closes
             } catch (Exception ex) {
-                GameDialogs.info(activeWindow, "Couldn't save", String.valueOf("Couldn't save the picture: " + ex.getMessage()));
+                GameDialogs.info(activeWindow, "Couldn't save", String.valueOf("Couldn't save the picture. Pick another folder and try again."));
             }
         });
         pic.putClientProperty(PopKit.OWN_INTRO, Boolean.TRUE);
@@ -3731,8 +3731,7 @@ public class AnalysisGame extends JFrame {
                     loading.close();
                     hideCardOverlay();
                     Throwable cause = ex.getCause() != null ? ex.getCause() : ex;
-                    showNotice("Review failed", "Something went wrong while reviewing: "
-                            + (cause.getMessage() == null ? cause.getClass().getSimpleName() : cause.getMessage()));
+                    showNotice("Review failed", "Something went wrong while reviewing. Please try again.");
                     return;
                 }
                 activeReviewFens = reviewFens;

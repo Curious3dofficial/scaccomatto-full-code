@@ -2314,7 +2314,7 @@ public class SettingsScreen extends JPanel {
                         () -> storageMessage(false, "Restart Scaccomatto",
                                 "It's done -- close Scaccomatto and open it again to finish.")));
             } catch (Exception e) {
-                String why = e.getMessage() == null ? "Something went wrong." : e.getMessage();
+                String why = Friendly.of(e);
                 SwingUtilities.invokeLater(() -> cover.hide(() -> storageMessage(false, failTitle, why)));
             }
         }, "storage-job");
@@ -2353,7 +2353,7 @@ public class SettingsScreen extends JPanel {
             storageMessage(true, "Settings saved", n + " settings saved to " + out.getName()
                     + ". Load it on any computer with Import.");
         } catch (Exception e) {
-            storageMessage(false, "Couldn't save your settings", e.getMessage());
+            storageMessage(false, "Couldn't save your settings", Friendly.of(e));
         }
     }
 
