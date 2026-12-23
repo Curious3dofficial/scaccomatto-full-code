@@ -32,11 +32,16 @@ final class PopupSound {
             JDialog d = (JDialog) event.getSource();
             JRootPane root = d.getRootPane();
             if (root != null && Boolean.TRUE.equals(root.getClientProperty(SILENT))) return;
-            long now = System.currentTimeMillis();
-            if (now - lastPlayed < 120) return;    // two popups at once: one sound
-            lastPlayed = now;
-            SoundManager.playExtraSound("popup.wav");
+            play();
         }, AWTEvent.COMPONENT_EVENT_MASK);
+    }
+
+    /** The pop, right now (two popups opening together make one sound). */
+    static synchronized void play() {
+        long now = System.currentTimeMillis();
+        if (now - lastPlayed < 120) return;
+        lastPlayed = now;
+        SoundManager.playExtraSound("popup.wav");
     }
 
     /** The popup windows showing right now. */

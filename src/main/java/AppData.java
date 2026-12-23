@@ -36,20 +36,68 @@ final class AppData {
     private static final String KEY = "dataFolder";
     private static File dir;
 
-    static File defaultDir() {
+    private static boolean windows() {
+        return System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).contains("win");
+    }
+
+    private static File homeDir() {
         return new File(System.getProperty("user.home"), ".scaccomatto");
     }
 
-    /** The folder the app keeps its files in (read once; a move takes effect after a restart). */
+    /**
+     * The usual folder: ~/.scaccomatto -- or, on Windows (unless that's already in use),
+     * Scaccomatto in the user's AppData\Local, the place Windows expects apps to keep files.
+     */
+    static File defaultDir() {
+        File home = homeDir();
+        if (home.isDirectory() || !windows()) return home;
+        String local = System.getenv("LOCALAPPDATA");
+        return local != null && !local.isBlank() ? new File(local, "Scaccomatto") : home;
+    }
+
+    /** Why the usual folder wasn't used this run (shown in app.log), or null. */
+    static volatile String fallbackNote;
+
+    /**
+     * The folder the app keeps its files in (read once; a move takes effect after a restart).
+     * If a folder can't be made or written to (an antivirus or "protected folders" setting can
+     * stop that), the next place that works is used, so music, logs and saved games still work.
+     */
     static synchronized File dir() {
         if (dir == null) {
             String p = "";
             try { p = AppSettings.root().get(KEY, ""); } catch (Exception ignored) { }
-            File f = p.isBlank() ? null : new File(p);
-            // a folder that's gone (an unplugged drive...) falls back to the usual one
-            dir = f != null && (f.isDirectory() || f.mkdirs()) ? f : defaultDir();
+            List<File> tries = new ArrayList<>();
+            if (!p.isBlank()) tries.add(new File(p));     // the folder picked in Storage & Data
+            tries.add(defaultDir());
+            tries.add(homeDir());
+            for (String env : new String[] {"LOCALAPPDATA", "APPDATA"}) {
+                String v = System.getenv(env);
+                if (v != null && !v.isBlank()) tries.add(new File(v, "Scaccomatto"));
+            }
+            tries.add(new File(System.getProperty("java.io.tmpdir"),
+                    "scaccomatto-" + System.getProperty("user.name", "player")));
+            File first = tries.get(0);
+            for (File f : tries) {
+                if (usable(f)) { dir = f; break; }
+            }
+            if (dir == null) dir = defaultDir();           // nothing works: as before
+            if (!dir.equals(first)) fallbackNote = "couldn't use " + first + ", using " + dir;
         }
         return dir;
+    }
+
+    /** The folder exists (or can be made) and a file can really be written in it. */
+    private static boolean usable(File f) {
+        try {
+            if (!f.isDirectory() && !f.mkdirs()) return false;
+            File probe = File.createTempFile("write-check", ".tmp", f);
+            boolean ok = probe.length() == 0;
+            Files.deleteIfExists(probe.toPath());
+            return ok;
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     static boolean isDefault() {

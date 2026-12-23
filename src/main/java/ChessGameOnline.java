@@ -572,7 +572,7 @@ abstract class ChessGameOnline extends ChessGameSpells {
                 }
                 if (bytes == null || !uid.equals(opponentPictureUid)) return;    // no picture (their letter shows)
                 try {
-                    opponentPicture = javax.imageio.ImageIO.read(new java.io.ByteArrayInputStream(bytes));
+                    opponentPicture = AccountApiClient.readPicture(bytes);
                 } catch (Exception bad) {
                     System.err.println("Opponent picture: couldn't read it: " + bad);
                 }

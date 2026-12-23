@@ -19,17 +19,29 @@
  *   "deleteCheck"   {"ok": true, "confirmed": true} once the player has clicked the link
  *                   (the fallback when today's emails are used up: Firebase sends a link,
  *                   and clicking it opens this web app -- doGet below -- which checks it)
+ *
+ * Signing in with a username (no idToken -- that's what it's for):
+ *   {"action": "usernameSignIn", "username": "...", "password": "..."}
+ *   Finds the account's email here, out of sight, and signs in with Firebase, so Firebase's
+ *   own limits on wrong passwords apply (plus a few of ours below). Answers Firebase's
+ *   sign-in ({"ok": true, "idToken", "refreshToken", "localId", "expiresIn", "email"}) or
+ *   {"ok": false, "status": 401|429|503, "error": "..."}. Passwords are never logged or kept.
  */
 
 const CODE_MINUTES = 10;          // a code works this long
 const RESEND_SECONDS = 45;        // at least this long between two emails to one player
 const MAX_TRIES = 5;              // wrong guesses before the code is thrown away
 const MAX_SENDS_PER_DAY = 10;     // emails per player per day (Gmail allows ~100 a day in all)
+const SIGNIN_TRIES = 8;           // wrong passwords for one username per 15 minutes
+const SIGNIN_TRIES_ALL = 400;     // username sign-ins per 15 minutes, everyone together
 
 function doPost(e) {
   let out;
   try {
     const req = JSON.parse((e && e.postData && e.postData.contents) || '{}');
+    if (req.action === 'usernameSignIn') {
+      out = usernameSignIn_(req.username, req.password);
+    } else {
     const user = lookup_(req.idToken);
     if (req.action === 'send') out = send_(user);
     else if (req.action === 'verify') out = verify_(user, String(req.code || ''));
@@ -37,6 +49,7 @@ function doPost(e) {
     else if (req.action === 'deleteVerify') out = deleteVerify_(user, String(req.code || ''));
     else if (req.action === 'deleteCheck') out = deleteCheck_(user);
     else out = { ok: false, error: 'Unknown request.' };
+    }
   } catch (err) {
     out = { ok: false, error: (err && err.message) || 'Something went wrong. Try again.' };
   }
@@ -68,6 +81,73 @@ function lookup_(idToken) {
   const users = JSON.parse(r.getContentText()).users || [];
   if (!users.length || !users[0].email) throw new Error('Sign in again.');
   return { uid: users[0].localId, email: users[0].email, verified: !!users[0].emailVerified };
+}
+
+// ── signing in with a username ───────────────────────────────────────────────
+
+function usernameSignIn_(name, password) {
+  const WRONG = { ok: false, status: 401, error: 'Wrong username or password.' };
+  const u = String(name || '').trim().replace(/^@/, '').toLowerCase();
+  password = String(password || '');
+  if (!/^[a-z][a-z0-9_-]{3,11}$/.test(u) || !password) return WRONG;
+  const cache = CacheService.getScriptCache();
+  const slot = Math.floor(Date.now() / (15 * 60 * 1000));
+  const userKey = 'utry:' + u + ':' + slot, allKey = 'utry-all:' + slot;
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    const tries = Number(cache.get(userKey) || 0), all = Number(cache.get(allKey) || 0);
+    if (tries >= SIGNIN_TRIES || all >= SIGNIN_TRIES_ALL) {
+      return { ok: false, status: 429, error: 'Too many sign-in tries. Wait a few minutes, or sign in with your email.' };
+    }
+    cache.put(allKey, String(all + 1), 20 * 60);
+  } finally {
+    lock.releaseLock();
+  }
+  let email = null;
+  try {
+    const uid = db_('usernames/' + u, 'get');
+    if (typeof uid === 'string') email = emailOf_(uid);
+  } catch (err) {
+    if (!/doesn't exist/.test(String(err && err.message))) {
+      return { ok: false, status: 503, error: 'Couldn\'t sign in right now. Try again in a minute.' };
+    }
+  }
+  if (!email) { countWrong_(userKey); return WRONG; }
+  const key = PropertiesService.getScriptProperties().getProperty('FIREBASE_API_KEY');
+  const r = UrlFetchApp.fetch('https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=' + key, {
+    method: 'post', contentType: 'application/json', muteHttpExceptions: true,
+    payload: JSON.stringify({ email: email, password: password, returnSecureToken: true })
+  });
+  if (r.getResponseCode() === 200) {
+    const a = JSON.parse(r.getContentText());
+    return { ok: true, idToken: a.idToken, refreshToken: a.refreshToken, localId: a.localId,
+             expiresIn: a.expiresIn, email: email };
+  }
+  let why = '';
+  try { why = String((JSON.parse(r.getContentText()).error || {}).message || ''); } catch (ignored) { }
+  if (/TOO_MANY_ATTEMPTS/.test(why)) {
+    return { ok: false, status: 429, error: 'Too many sign-in tries. Wait a few minutes, or sign in with your email.' };
+  }
+  if (/USER_DISABLED/.test(why)) return { ok: false, status: 403, error: 'This account has been turned off.' };
+  countWrong_(userKey);
+  return WRONG;
+}
+
+function countWrong_(key) {
+  const cache = CacheService.getScriptCache();
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try { cache.put(key, String(Number(cache.get(key) || 0) + 1), 20 * 60); } finally { lock.releaseLock(); }
+}
+
+/**
+ * Run once from the editor after this version is deployed: removes every old username
+ * sign-in box (loginKeys) from the database. They aren't used any more.
+ */
+function removeLoginKeys() {
+  db_('loginKeys', 'delete');
+  Logger.log('Done: the old username sign-in boxes are gone.');
 }
 
 // ── sending a code ────────────────────────────────────────────────────────────

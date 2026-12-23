@@ -2739,7 +2739,7 @@ final class AccountPopup {
             java.awt.image.BufferedImage img = null;
             try {
                 byte[] bytes = AccountApiClient.avatarOf(uid);
-                img = bytes == null ? null : javax.imageio.ImageIO.read(new java.io.ByteArrayInputStream(bytes));
+                img = AccountApiClient.readPicture(bytes);
             } catch (Exception ignored) {
             }
             FRIEND_PICS.put(uid, java.util.Optional.ofNullable(img));

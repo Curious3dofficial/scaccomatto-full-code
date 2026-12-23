@@ -28,6 +28,15 @@ import java.util.Map;
  * are let through.
  */
 final class NameRules {
+    /**
+     * Someone else's name or message, made safe to show: Swing treats any text starting
+     * with "<html>" as a little web page (which can even fetch pictures from the internet),
+     * so a leading "<" is swapped for a look-alike.
+     */
+    static String plain(String s) {
+        return s != null && s.startsWith("<") ? "\u2039" + s.substring(1) : s;
+    }
+
     private NameRules() { }
 
     // ── the lists ───────────────────────────────────────────────────────────

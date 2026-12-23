@@ -97,12 +97,19 @@ public class SoundManager {
          * Music: fades smoothly down to silence over {@code ms}, then stops. Muted (M) music
          * just stops at the end.
          */
+        /** How long a faded-out sound keeps playing silently before it's stopped (see fadeOutAndStop). */
+        private static final long FADE_TAIL_MS = 800;
+
+        /** Already fading out (or playing out its silent end): another fade-out changes nothing. */
+        private volatile boolean fadingOut;
+
         public void fadeOutAndStop(int ms) {
-            if (stopped) return;
+            if (stopped || fadingOut) return;
             Clip c = clip;
             if (c == null || ms <= 0) { stop(); return; }
             java.util.concurrent.ScheduledFuture<?> rising = FADE_INS.remove(c);
             if (rising != null) rising.cancel(false);        // still fading in: the fade-out takes over
+            fadingOut = true;
             final float from = targetVolume;
             final long startedAt = System.nanoTime();
             // On its own little timer thread, not the screen's: while a board is being built
@@ -119,7 +126,13 @@ public class SoundManager {
                     if (!silencedByGlobalMute) setClipVolume(c, Math.max(0f, from * level));
                     if (p >= 1f) {
                         cancel(task);
-                        stop();
+                        // a volume change reaches the speakers only after the sound already
+                        // waiting in the sound card has played (most noticeable on Linux), so
+                        // stopping right now would cut off the end of the fade: let it play
+                        // out silently for a moment first
+                        if (!silencedByGlobalMute) setClipVolume(c, 0f);
+                        FADER.schedule(() -> { try { stop(); } catch (Throwable ignored) { } },
+                                FADE_TAIL_MS, java.util.concurrent.TimeUnit.MILLISECONDS);
                     }
                 } catch (Throwable ignored) {
                 }
@@ -279,10 +292,67 @@ public class SoundManager {
         playExtraSound(down ? SCROLL_DOWN : SCROLL_UP);
     }
 
+    // ── the popup sound, kept ready ──────────────────────────────────────────
+    // Starting a sound from nothing (finding the device, opening it, reading the file)
+    // takes a moment, which made the pop lag behind the popup. So the pop is opened once,
+    // in the background at start-up, and just rewound and played each time.
+    private static final String POPUP = "popup.wav";
+    private static final Object POPUP_LOCK = new Object();
+    private static Clip popupClip;
+    private static String popupDevice;
+
+    static {
+        Thread t = new Thread(() -> { synchronized (POPUP_LOCK) { readyPopup(); } }, "popup-sound-ready");
+        t.setDaemon(true);
+        t.setPriority(Thread.MIN_PRIORITY);
+        t.start();
+    }
+
+    /** Opens the pop on the chosen output device (again, if the device was changed). Call holding POPUP_LOCK. */
+    private static Clip readyPopup() {
+        String device = AppSettings.str("audioOutput", SYSTEM_DEFAULT);
+        if (popupClip != null && popupClip.isOpen() && device.equals(popupDevice)) return popupClip;
+        if (popupClip != null) { try { popupClip.close(); } catch (Exception ignored) { } popupClip = null; }
+        try {
+            File f = resolveFileFromExtra(POPUP);
+            if (f == null) return null;
+            AudioInputStream ain = AudioSystem.getAudioInputStream(f.toURI().toURL());
+            Clip c = newClip();
+            c.open(ain);
+            popupClip = c;
+            popupDevice = device;
+        } catch (Exception e) {
+            popupClip = null;
+        }
+        return popupClip;
+    }
+
+    /** Plays the pop at once from the ready copy; false if it isn't ready (then it's played the usual way). */
+    private static boolean playPopupNow() {
+        float vol = effectsGain();
+        if (vol <= 0.001f) return true;
+        synchronized (POPUP_LOCK) {
+            Clip c = readyPopup();
+            if (c == null) return false;
+            try {
+                c.stop();
+                c.setFramePosition(0);
+                setClipVolume(c, vol);
+                c.start();
+                return true;
+            } catch (Exception e) {
+                try { c.close(); } catch (Exception ignored) { }
+                popupClip = null;
+                return false;
+            }
+        }
+    }
+
     /** Play a sound from src/assets/extras (or /assets/extras on classpath). */
     public static SoundHandle playExtraSound(String fileName) {
         if (!soundEnabled || fileName == null || fileName.trim().isEmpty()) return null;
         String name = fileName.trim();
+        if (POPUP.equals(name) && playPopupNow()) return null;
         if ((TAP.equals(name) || BACK.equals(name)) && javax.swing.SwingUtilities.isEventDispatchThread()) {
             // The button click waits a moment: if that same click opens a popup, the popup
             // plays its own sound instead and the click is dropped (see PopupSound).

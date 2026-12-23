@@ -520,10 +520,8 @@ final class BigPopup {
             lastOpenNanos = System.nanoTime();
             boolean quiet = card instanceof Card && ((Card) card).options != null && ((Card) card).options.silent;
             if (!quiet && (host == null || !Boolean.TRUE.equals(host.root.getClientProperty(PopupSound.SILENT)))) {
-                // the popup sound comes half a second after it opens (if it's still open then)
-                Timer chime = new Timer(500, e -> { if (!closing && !finished) SoundManager.playExtraSound("popup.wav"); });
-                chime.setRepeats(false);
-                chime.start();
+                // the pop plays the moment the popup starts to appear
+                PopupSound.play();
             }
             Runnable opened = () -> {
                 scale = 1f;

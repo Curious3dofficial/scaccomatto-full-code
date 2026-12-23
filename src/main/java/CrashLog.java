@@ -114,7 +114,8 @@ final class CrashLog {
         }
         OutputStream file = new FileOutputStream(log, false);
         String header = "Scaccomatto " + AppVersion.CURRENT + " (build " + AppVersion.BUILD + ") started "
-                + LocalDateTime.now().format(DateTimeFormatter.ISO_LOCAL_DATE_TIME) + "\n";
+                + LocalDateTime.now().format(DateTimeFormatter.ISO_LOCAL_DATE_TIME) + "\n"
+                + "Files kept in " + DIR.getParentFile() + "\n";
         file.write(header.getBytes(StandardCharsets.UTF_8));
         PrintStream console = System.err;
         OutputStream tee = new OutputStream() {

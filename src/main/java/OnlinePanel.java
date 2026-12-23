@@ -4473,7 +4473,7 @@ public class OnlinePanel extends JPanel {
                 int index,
                 boolean selected,
                 boolean focus) {
-            title.setText(lobby.hostName());
+            title.setText(NameRules.plain(lobby.hostName()));
             subtitle.setText(lobby.variant() + "  |  " + lobby.timeLabel()
                     + "  |  " + lobby.hostAddress() + ":" + lobby.port());
             putClientProperty("selected", selected);

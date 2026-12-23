@@ -648,7 +648,9 @@ public class MainMenu extends JFrame implements ActionListener {
                 // starting a game (it used to start fading only once they had closed, and
                 // was cut off while the board was built)
                 fadeOutMenuMusicForBoard(MUSIC_TO_BOARD_MS);
-                playCurtainTransition(() -> openSection("START_ANALYSIS"));
+                // and, like starting a game, the board is only built once the music has
+                // faded out completely (building it keeps the computer busy, which cut the fade)
+                playCurtainTransition(() -> afterMusicSilent(() -> openSection("START_ANALYSIS")));
             }
 
             @Override

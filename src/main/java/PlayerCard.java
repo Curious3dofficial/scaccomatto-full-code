@@ -86,7 +86,7 @@ final class PlayerCard {
         TitleTagLabel tag = new TitleTagLabel(AcctKit.s(18), AcctKit.s(6));
         if (info.accountId != null && !anon) tag.setRating(info.rating);
         nameLine.add(tag);
-        JLabel name = new JLabel(shownName);
+        JLabel name = new JLabel(NameRules.plain(shownName));
         name.setFont(AcctKit.display(24));
         name.setForeground(AcctKit.INK);
         nameLine.add(name);

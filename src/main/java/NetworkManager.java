@@ -113,6 +113,22 @@ public class NetworkManager {
                 && opponentUid != null && myUidOnline != null && FirebaseLink.signedInToAccount();
     }
 
+    /**
+     * Internet games: the account the database has in the other seat of this game (null if
+     * it can't be read). What the opponent's app says about itself is only believed when it
+     * matches this, so nobody can play under someone else's name and picture.
+     */
+    private String opponentSeat() {
+        String code = onlineCode();
+        if (code == null) return null;
+        try {
+            String seat = FirebaseLink.str(FirebaseLink.get("rooms/" + code + "/" + (hostedConnection ? "guest" : "host")));
+            return seat != null && seat.matches("[A-Za-z0-9_-]{1,128}") ? seat : null;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     /** Internet games: tell the other side which account (if any) we're playing as. */
     private void announceAccount() {
         String uid = null;
@@ -614,7 +630,7 @@ public class NetworkManager {
         } else if (line.startsWith("CHAT ")) {
             // FORMAT: CHAT <base64 utf-8 text>
             try {
-                String text = decode(line.substring(5).trim());
+                String text = NameRules.plain(decode(line.substring(5).trim()));
                 if (text.length() > ChatLog.MAX_LENGTH) text = text.substring(0, ChatLog.MAX_LENGTH);
                 if (!text.isBlank() && listener != null) listener.onChatReceived(text);
             } catch (Exception ignored) {
@@ -640,11 +656,21 @@ public class NetworkManager {
             }
         } else if (line.startsWith("PLAYERID ")) {
             String id = line.substring(9).trim();
-            opponentPlayerId = Moderation.validId(id) ? id : null;
+            if (relayMode) {
+                // only the account that really is in the other seat (else that seat's own id)
+                String seat = opponentSeat();
+                if (seat == null || !seat.equals(id)) id = seat;
+            }
+            opponentPlayerId = id != null && Moderation.validId(id) ? id : null;
         } else if (line.startsWith("ACCOUNT ")) {
             // FORMAT: ACCOUNT <account id or ->
             String id = line.substring(8).trim();
             String uid = id.isEmpty() || "-".equals(id) || !id.matches("[A-Za-z0-9_-]{1,128}") ? null : id;
+            if (uid != null && relayMode && !uid.equals(opponentSeat())) {
+                // they say they're an account that isn't the one in this game: play them as a guest
+                System.err.println("Online: the opponent's account didn't match the game; treated as a guest");
+                uid = null;
+            }
             // a later "-" (they signed out?) doesn't wipe an account we already know
             if (uid != null || opponentUid == null) opponentUid = uid;
             System.err.println("Online: opponent account " + (opponentUid == null ? "none (guest)" : "known"));
@@ -654,7 +680,7 @@ public class NetworkManager {
             String[] parts = line.split(" ");
             try {
                 opponentRating = parts.length > 1 && !"-".equals(parts[1]) ? Double.valueOf(parts[1]) : null;
-                opponentName = parts.length > 2 ? decode(parts[2]) : null;
+                opponentName = parts.length > 2 ? NameRules.plain(decode(parts[2])) : null;
                 if (opponentName != null && opponentName.isBlank()) opponentName = null;
                 if (opponentName != null && opponentName.length() > 40) opponentName = opponentName.substring(0, 40);
                 if (listener != null) listener.onPlayerInfo();

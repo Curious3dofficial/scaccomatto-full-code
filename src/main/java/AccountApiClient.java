@@ -276,7 +276,7 @@ public final class AccountApiClient {
                 Object n = FirebaseLink.asMap(dbGet("players/" + u.uid)).get("username");
                 uname = n instanceof String ? (String) n : null;
             }
-            UsernameLogin.save(uname, u.email, u.password);
+            UsernameLogin.forget(uname);
             java.util.Arrays.fill(u.password, '\0');
         }
         return session(r, u.email);
@@ -310,19 +310,22 @@ public final class AccountApiClient {
             throws IOException, InterruptedException, ApiException {
         String email = login == null ? "" : login.trim();
         boolean byUsername = !email.contains("@");
+        Map<String, Object> r;
         if (byUsername) {
-            // a username: its email is kept locked with the password (see UsernameLogin)
+            // a username: the account server finds its email and signs in (see UsernameLogin)
             try {
-                email = UsernameLogin.emailFor(email, password);
+                r = UsernameLogin.signIn(email, password);
             } catch (UsernameLogin.Problem p) {
                 throw new ApiException(p.status, p.getMessage());
             }
+            email = FirebaseLink.str(r.get("email"));
+        } else {
+            Map<String, Object> body = new LinkedHashMap<>();
+            body.put("email", email);
+            body.put("password", new String(password));
+            body.put("returnSecureToken", true);
+            r = authCall("accounts:signInWithPassword", body);
         }
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("email", email);
-        body.put("password", new String(password));
-        body.put("returnSecureToken", true);
-        Map<String, Object> r = authCall("accounts:signInWithPassword", body);
         Map<String, Object> me = lookup(FirebaseLink.str(r.get("idToken")));
         if (!Boolean.TRUE.equals(me.get("emailVerified"))) {
             // right password, but the address was never confirmed: back to "check your inbox"
@@ -342,9 +345,9 @@ public final class AccountApiClient {
         if (!(player instanceof Map)) {
             throw new ApiException(NEEDS_PROFILE, "Pick a username to finish your account.");
         }
-        // keep the username sign-in key up to date (new password, or first time on this version)
+        // remove the old-style username sign-in key, if this account still has one
         Object uname = FirebaseLink.asMap(player).get("username");
-        if (uname instanceof String) UsernameLogin.save((String) uname, email, password);
+        if (uname instanceof String) UsernameLogin.forget((String) uname);
         return session(r, email);
     }
 
@@ -577,6 +580,34 @@ public final class AccountApiClient {
         return v instanceof String ? Base64.getDecoder().decode((String) v) : null;
     }
 
+    /** Biggest picture side read from someone else's profile (they're stored at 128 px). */
+    static final int MAX_PICTURE_SIDE = 1024;
+
+    /**
+     * Reads another player's picture -- or null if it isn't a picture, or claims to be bigger
+     * than {@link #MAX_PICTURE_SIDE} (a tiny file can say it's enormous, and decoding it would
+     * use up all the memory and stop the game).
+     */
+    static java.awt.image.BufferedImage readPicture(byte[] bytes) {
+        if (bytes == null || bytes.length == 0) return null;
+        try (javax.imageio.stream.ImageInputStream in =
+                     javax.imageio.ImageIO.createImageInputStream(new java.io.ByteArrayInputStream(bytes))) {
+            java.util.Iterator<javax.imageio.ImageReader> readers = javax.imageio.ImageIO.getImageReaders(in);
+            if (!readers.hasNext()) return null;
+            javax.imageio.ImageReader r = readers.next();
+            try {
+                r.setInput(in, true, true);
+                int w = r.getWidth(0), h = r.getHeight(0);
+                if (w <= 0 || h <= 0 || w > MAX_PICTURE_SIDE || h > MAX_PICTURE_SIDE) return null;
+                return r.read(0);
+            } finally {
+                r.dispose();
+            }
+        } catch (Exception | OutOfMemoryError e) {
+            return null;
+        }
+    }
+
     /** Saves the profile picture: shrunk to 128 px and stored as a small JPEG. */
     public void uploadAvatar(String token, byte[] png) throws IOException, InterruptedException, ApiException {
         java.awt.image.BufferedImage img = javax.imageio.ImageIO.read(new java.io.ByteArrayInputStream(png));
@@ -701,9 +732,10 @@ public final class AccountApiClient {
         if (theirs != null && !theirs.equals(opposite(result))) {
             throw new ApiException(409, "The result didn't match your opponent's, so this game wasn't rated.");
         }
-        if (theirs == null && !"win".equals(result)) {
-            // they left without reporting: a loss or draw for us still counts (they can't claim it)
-            // but a win needs their report -- or a few minutes, see the rules
+        if (theirs == null && !"loss".equals(result)) {
+            // a win or a draw only counts when the opponent's app agrees (so nobody can give
+            // themselves a win); a loss still counts on its own
+            throw new ApiException(409, "Your opponent left without reporting the result, so this game wasn't rated.");
         }
         // 3) move our rating
         Map<String, Object> p = FirebaseLink.asMap(dbGet("players/" + me));
@@ -723,21 +755,11 @@ public final class AccountApiClient {
         claim.put("players/" + me + "/" + counter, FirebaseLink.num(p.get(counter), 0) + 1);
         claim.put("players/" + me + "/lastGame", code);
         claim.put("claims/" + me + "/" + code, true);
-        ApiException last = null;
-        // (if they never reported, the rules let a win count only after a few minutes)
-        for (int i = 0; i < (theirs == null ? 8 : 1); i++) {
-            try {
-                FirebaseLink.update(claim);
-                last = null;
-                break;
-            } catch (FirebaseLink.FirebaseException e) {
-                last = new ApiException(409, theirs == null
-                        ? "Your opponent's app didn't report the result, so this game couldn't be rated yet."
-                        : "This game couldn't be rated.");
-                if (theirs == null) Thread.sleep(30_000);
-            }
+        try {
+            FirebaseLink.update(claim);
+        } catch (FirebaseLink.FirebaseException e) {
+            throw new ApiException(409, "This game couldn't be rated.");
         }
-        if (last != null) throw last;
         Profile profile = readProfile(me, null);
         return new RatingUpdate(profile, result, before, after, after - before, "", "");
     }

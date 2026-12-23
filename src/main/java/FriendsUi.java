@@ -144,7 +144,7 @@ final class FriendsUi {
                     row.removeAll();
                     row.setLayout(new GridLayout(1, 1));
                     PlayerCard.CardButton gone2 = new PlayerCard.CardButton("Cancelled", UiTheme.c(206, 72, 62));
-                    gone2.setToolTipText(c.fromName + " cancelled the challenge");
+                    gone2.setToolTipText(NameRules.plain(c.fromName) + " cancelled the challenge");
                     gone2.addActionListener(ev -> d.dispose());
                     row.add(gone2);
                     row.revalidate();
