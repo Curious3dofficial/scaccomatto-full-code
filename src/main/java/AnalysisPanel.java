@@ -27,11 +27,11 @@ public class AnalysisPanel extends JPanel {
         header.setBorder(BorderFactory.createEmptyBorder(0, 0, 24, 0));
 
         JLabel title = new JLabel("Analysis");
-        title.setFont(new Font("Bahnschrift", Font.BOLD, 50));
+        title.setFont(UiFonts.baloo(Font.BOLD, 50));
         title.setForeground(new Color(245, 238, 255));
 
         JLabel subtitle = new JLabel("Analyze positions with the Argus engine and real-time evaluation");
-        subtitle.setFont(new Font("Segoe UI", Font.PLAIN, 18));
+        subtitle.setFont(UiFonts.inter(Font.PLAIN, 18));
         subtitle.setForeground(new Color(186, 174, 210));
 
         JPanel text = new JPanel();
@@ -42,7 +42,7 @@ public class AnalysisPanel extends JPanel {
         text.add(subtitle);
 
         JLabel badge = new JLabel("ENGINE LAB");
-        badge.setFont(new Font("Bahnschrift", Font.BOLD, 13));
+        badge.setFont(UiFonts.baloo(Font.BOLD, 13));
         badge.setForeground(new Color(24, 20, 36));
         badge.setOpaque(true);
         badge.setBackground(new Color(186, 164, 232));
@@ -78,13 +78,13 @@ public class AnalysisPanel extends JPanel {
         body.setLayout(new BoxLayout(body, BoxLayout.Y_AXIS));
 
         JLabel title = new JLabel("Analysis Tools");
-        title.setFont(new Font("Bahnschrift", Font.BOLD, 34));
+        title.setFont(UiFonts.baloo(Font.BOLD, 34));
         title.setForeground(new Color(245, 238, 255));
         body.add(leftAlignedRow(title));
         body.add(Box.createVerticalStrut(6));
 
         JLabel subtitle = new JLabel("Get engine evaluations, best moves, and study lines");
-        subtitle.setFont(new Font("Segoe UI", Font.PLAIN, 18));
+        subtitle.setFont(UiFonts.inter(Font.PLAIN, 18));
         subtitle.setForeground(new Color(186, 174, 210));
         body.add(leftAlignedRow(subtitle));
         body.add(Box.createVerticalStrut(18));
@@ -98,13 +98,13 @@ public class AnalysisPanel extends JPanel {
         body.add(Box.createVerticalStrut(22));
 
         JLabel startTitle = new JLabel("Start Analysis");
-        startTitle.setFont(new Font("Bahnschrift", Font.BOLD, 32));
+        startTitle.setFont(UiFonts.baloo(Font.BOLD, 32));
         startTitle.setForeground(new Color(245, 238, 255));
         body.add(leftAlignedRow(startTitle));
         body.add(Box.createVerticalStrut(6));
 
         JLabel startSubtitle = new JLabel("Open the board and start analyzing");
-        startSubtitle.setFont(new Font("Segoe UI", Font.PLAIN, 18));
+        startSubtitle.setFont(UiFonts.inter(Font.PLAIN, 18));
         startSubtitle.setForeground(new Color(186, 174, 210));
         body.add(leftAlignedRow(startSubtitle));
         body.add(Box.createVerticalStrut(14));
@@ -146,10 +146,10 @@ public class AnalysisPanel extends JPanel {
         row.setLayout(new BoxLayout(row, BoxLayout.Y_AXIS));
 
         JLabel t = new JLabel(title);
-        t.setFont(new Font("Segoe UI", Font.BOLD, 18));
+        t.setFont(UiFonts.inter(Font.BOLD, 18));
         t.setForeground(new Color(245, 238, 255));
         JLabel d = new JLabel(desc);
-        d.setFont(new Font("Segoe UI", Font.PLAIN, 16));
+        d.setFont(UiFonts.inter(Font.PLAIN, 16));
         d.setForeground(new Color(186, 174, 210));
 
         row.add(t);
@@ -175,7 +175,7 @@ public class AnalysisPanel extends JPanel {
 
     private RoundedButton createPrimaryButton(String text) {
         RoundedButton btn = new RoundedButton(text, 16);
-        btn.setFont(new Font("Bahnschrift", Font.BOLD, 22));
+        btn.setFont(UiFonts.baloo(Font.BOLD, 22));
         btn.setForeground(new Color(250, 246, 255));
         Color base = new Color(124, 90, 196);
         Color hover = new Color(146, 110, 214);
@@ -202,7 +202,7 @@ public class AnalysisPanel extends JPanel {
 
     private RoundedButton createSecondaryButton(String text) {
         RoundedButton btn = new RoundedButton(text, 14);
-        btn.setFont(new Font("Bahnschrift", Font.BOLD, 18));
+        btn.setFont(UiFonts.baloo(Font.BOLD, 18));
         btn.setForeground(new Color(245, 238, 255));
         Color base = new Color(72, 52, 110);
         Color hover = new Color(92, 70, 132);

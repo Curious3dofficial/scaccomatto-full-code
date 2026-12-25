@@ -173,7 +173,7 @@ abstract class ChessGameSpells extends ChessGameClock {
         top.setOpaque(false);
         String boardLabel = forWhite ? "White's Elixir Board" : "Black's Elixir Board";
         JLabel elixirLabel = new JLabel(boardLabel, SwingConstants.CENTER);
-        elixirLabel.setFont(new Font("Arial", Font.BOLD, 16));
+        elixirLabel.setFont(UiFonts.inter(Font.BOLD, 16));
         elixirLabel.setForeground(Color.WHITE);
         top.add(elixirLabel, BorderLayout.CENTER);
         panel.add(top);

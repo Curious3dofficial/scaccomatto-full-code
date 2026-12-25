@@ -2181,7 +2181,7 @@ abstract class BoardPainter extends BoardEffects {
                 g.setColor(new Color(16, 12, 24, 225));
                 g.fillRoundRect(cardX + 6, cardY + cardH - 39, Math.max(1, cardW - 12), 31, 10, 10);
                 if (cardW > 42) {
-                    g.setFont(new Font("Arial", Font.BOLD, 15));
+                    g.setFont(UiFonts.inter(Font.BOLD, 15));
                     FontMetrics fm = g.getFontMetrics();
                     String name = fx.spellName == null ? "SPELL" : fx.spellName.toUpperCase();
                     g.setColor(Color.WHITE);
@@ -2632,7 +2632,7 @@ abstract class BoardPainter extends BoardEffects {
         g.setColor(new Color(255, 224, 139));
         g.drawString(title, titleX, 52);
 
-        g.setFont(new Font("Arial", Font.PLAIN, 13));
+        g.setFont(UiFonts.inter(Font.PLAIN, 13));
         String subtitle = "Choose a captured soul to return";
         FontMetrics subMetrics = g.getFontMetrics();
         g.setColor(new Color(230, 220, 195, 205));
@@ -2702,7 +2702,7 @@ abstract class BoardPainter extends BoardEffects {
             }
 
             String label = urielChooserLabels.get(i);
-            cg.setFont(new Font("Arial", Font.BOLD, 13));
+            cg.setFont(UiFonts.inter(Font.BOLD, 13));
             FontMetrics lm = cg.getFontMetrics();
             cg.setColor(hovered || selected ? new Color(255, 238, 184) : new Color(205, 202, 194));
             cg.drawString(label, cx - lm.stringWidth(label) / 2, drawY + cardH + 20);
@@ -2710,7 +2710,7 @@ abstract class BoardPainter extends BoardEffects {
         }
 
         if (urielChooserSelectedIndex < 0) {
-            g.setFont(new Font("Arial", Font.PLAIN, 12));
+            g.setFont(UiFonts.inter(Font.PLAIN, 12));
             String cancel = "Click Uriel again or press Esc to cancel";
             FontMetrics fm = g.getFontMetrics();
             g.setColor(new Color(210, 205, 194, 170));
@@ -3422,31 +3422,35 @@ g2.dispose();
         b.dispose();
     }
 
-    void drawCoordinates(Graphics g) {
-        g.setFont(new Font("Arial", Font.BOLD, 12));
-        g.setColor(new Color(100, 100, 100));
-        
+    void drawCoordinates(Graphics g0) {
+        Graphics2D g = (Graphics2D) g0.create();
+        g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+        g.setFont(UiFonts.inter(Font.BOLD, 12));
+        // each label in the colour of the other kind of square (light on dark, dark on light),
+        // like on a real board, so it reads well on every square and every board theme
+
         // Draw file letters (a-h)
         for (int c = 0; c < 8; c++) {
             int displayCol = boardFlipped ? (7 - c) : c;
             char file = (char) ('a' + c);
-            
+            g.setColor(((7 + displayCol) % 2 == 0) ? darkSquare : lightSquare);
             // Bottom right of each square
-            g.drawString(String.valueOf(file), 
-                displayCol * SQUARE_SIZE + SQUARE_SIZE - 12, 
+            g.drawString(String.valueOf(file),
+                displayCol * SQUARE_SIZE + SQUARE_SIZE - 12,
                 7 * SQUARE_SIZE + SQUARE_SIZE - 4);
         }
-        
+
         // Draw rank numbers (1-8)
         for (int r = 0; r < 8; r++) {
             int displayRow = boardFlipped ? (7 - r) : r;
             int rank = 8 - r;
-            
+            g.setColor((displayRow % 2 == 0) ? darkSquare : lightSquare);
             // Top left of each square
-            g.drawString(String.valueOf(rank), 
-                4, 
+            g.drawString(String.valueOf(rank),
+                4,
                 displayRow * SQUARE_SIZE + 14);
         }
+        g.dispose();
     }
     
     void drawRotatedKing(Graphics g, Piece king, int x, int y, double angleDegrees) {

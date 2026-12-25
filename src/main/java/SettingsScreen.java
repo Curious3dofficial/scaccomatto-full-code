@@ -2323,12 +2323,10 @@ public class SettingsScreen extends JPanel {
     }
 
     private void changeSaveLocation() {
-        JFileChooser fc = new JFileChooser(AppData.dir().getParentFile());
-        fc.setDialogTitle("Choose where Scaccomatto keeps its files");
-        fc.setFileSelectionMode(JFileChooser.DIRECTORIES_ONLY);
-        fc.setAcceptAllFileFilterUsed(false);
-        if (fc.showDialog(frame(), "Use this folder") != JFileChooser.APPROVE_OPTION || fc.getSelectedFile() == null) return;
-        java.io.File target = AppData.targetFor(fc.getSelectedFile());
+        java.io.File picked = FolderPicker.pick(frame(), AppData.dir().getParentFile(),
+                "Save location", "Choose where Scaccomatto keeps its files.");
+        if (picked == null) return;
+        java.io.File target = AppData.targetFor(picked);
         if (!BigPopup.confirm(this, BigPopup.Tone.PRIMARY, BigPopup.Icon.QUESTION, "Move your files?",
                 "Everything Scaccomatto keeps (" + AppData.usedSpace() + ") moves to " + target.getAbsolutePath()
                         + ". Scaccomatto restarts to finish.", "MOVE", "CANCEL")) return;
@@ -2337,7 +2335,8 @@ public class SettingsScreen extends JPanel {
 
     private void defaultSaveLocation() {
         if (!BigPopup.confirm(this, BigPopup.Tone.PRIMARY, BigPopup.Icon.QUESTION, "Move back to the usual folder?",
-                "Your files move back to ~/.scaccomatto. Scaccomatto restarts to finish.", "MOVE", "CANCEL")) return;
+                "Your files move back to " + AppData.shown(AppData.defaultDir()) + ". Scaccomatto restarts to finish.",
+                "MOVE", "CANCEL")) return;
         runThenRestart(AppData::moveToDefault, "Couldn't move your files");
     }
 
@@ -2587,8 +2586,8 @@ public class SettingsScreen extends JPanel {
             + "\n"
             + "What stays on your computer\n"
             + "• Your settings, achievements and the guest name you play under online (something like \"Guest482913\")\n"
-            + "• Your Game Library, your last analysis, your opening repertoire and any player pictures you add (in the .scaccomatto folder in your home folder)\n"
-            + "• Problem reports, if something goes wrong (in .scaccomatto/logs). They only reach us if you send one yourself.\n"
+            + "• Your Game Library, your last analysis, your opening repertoire and any player pictures you add (in " + AppData.shown() + ")\n"
+            + "• Problem reports, if something goes wrong (in the logs folder inside it). They only reach us if you send one yourself.\n"
             + "\n"
             + "Playing someone on your network\n"
             + "When you're both on the same network, the two computers connect straight to each other, without going through us. The other player's computer can see your computer's network (IP) address, as with any direct-connection game. What gets sent is only what the game needs: your guest name, your moves and any chat messages you type.\n"
@@ -2618,7 +2617,7 @@ public class SettingsScreen extends JPanel {
             + "No ads, no analytics, no tracking. Nothing about you is sold or shared.\n"
             + "\n"
             + "Removing everything\n"
-            + "Uninstall Scaccomatto and delete the .scaccomatto folder in your home folder.\n"
+            + "Uninstall Scaccomatto and delete its folder, " + AppData.shown() + " (Settings > Storage & Data shows where it is).\n"
             + "\n"
             + "If this changes\n"
             + "If a future version needs to keep anything more, this policy will say exactly what and why before it does.\n"
@@ -2655,11 +2654,11 @@ public class SettingsScreen extends JPanel {
             + "Scaccomatto doesn't have accounts yet, so nothing about you is sent to us or to anyone else.\n\n"
             + "What it keeps, on this computer only:\n"
             + "• Your settings, achievements and guest name (in your system's settings store)\n"
-            + "• Your Game Library, your last analysis and player pictures (in ~/.scaccomatto)\n"
-            + "• Problem reports, if something goes wrong (in ~/.scaccomatto/logs). They stay here unless you send them yourself.\n\n"
+            + "• Your Game Library, your last analysis and player pictures (in " + AppData.shown() + ")\n"
+            + "• Problem reports, if something goes wrong (in the logs folder inside it). They stay here unless you send them yourself.\n\n"
             + "When you play someone on your network, your guest name, your moves and your chat messages go straight to "
             + "their computer and nowhere else.\n\n"
-            + "To remove your games and pictures, delete the .scaccomatto folder in your home folder.";
+            + "To remove your games and pictures, delete " + AppData.shown() + ".";
 
     private static final String DATA_TEXT =
             "What Scaccomatto keeps\n\n"
@@ -2668,7 +2667,7 @@ public class SettingsScreen extends JPanel {
             + "• Your profile picture, and the settings you choose to sync\n\n"
             + "On this computer:\n"
             + "• Settings and achievements (system preferences)\n"
-            + "• Game Library, the last analysis, and player pictures (in ~/.scaccomatto)\n\n"
+            + "• Game Library, the last analysis, and player pictures (in " + AppData.shown() + ")\n\n"
             + "Signing out removes the saved login from this computer.\n\n"
             + "Deleting your account (Privacy & Account > Delete account) removes everything\n"
             + "on the server straight away: profile, rating, picture, sign-ins. It can't be undone.";

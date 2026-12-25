@@ -130,7 +130,7 @@ public class MoveHistoryPanel extends JPanel {
         moveTable = new JTable(tableModel);
         moveTable.setBackground(TABLE_BG);
         moveTable.setForeground(TABLE_FG);
-        moveTable.setFont(new Font("Segoe UI", Font.PLAIN, 14));
+        moveTable.setFont(UiFonts.inter(Font.PLAIN, 14));
         moveTable.setRowHeight(28);
         moveTable.setGridColor(AnalysisTheme.CARD_BORDER);
         moveTable.setSelectionBackground(SELECTED_COLOR);
@@ -153,7 +153,7 @@ public class MoveHistoryPanel extends JPanel {
                     boolean isSelected, boolean hasFocus, int row, int column) {
                 Component c = super.getTableCellRendererComponent(table, value, isSelected, hasFocus, row, column);
                 setHorizontalAlignment(JLabel.RIGHT);
-                setFont(new Font("Segoe UI", Font.PLAIN, 12));
+                setFont(UiFonts.inter(Font.PLAIN, 12));
                 setForeground(AnalysisTheme.TEXT_MUTED);
                 setBackground((row % 2 == 0) ? TABLE_BG : TABLE_ALT_BG);
                 String text = value == null ? "" : value.toString();
@@ -175,7 +175,7 @@ public class MoveHistoryPanel extends JPanel {
                     boolean isSelected, boolean hasFocus, int row, int column) {
                 super.getTableCellRendererComponent(table, value, isSelected, hasFocus, row, column);
                 setHorizontalAlignment(JLabel.LEFT);
-                setFont(new Font("Segoe UI", Font.BOLD, 14));
+                setFont(UiFonts.inter(Font.BOLD, 14));
                 paintRow = row;
                 paintCol = column;
 
@@ -328,7 +328,7 @@ public class MoveHistoryPanel extends JPanel {
         buildActionButtons();
         
         reviewStarImage = loadResourceImage("/assets/purplestar.png");
-        JButton previewBtn = createBlueGlossyButton("Review", 330, 36, new Font("Segoe UI", Font.BOLD, 13));
+        JButton previewBtn = createBlueGlossyButton("Review", 330, 36, UiFonts.inter(Font.BOLD, 13));
         previewBtn.addActionListener(e -> onReviewClicked());
 
         JPanel bottomPanel = new RoundedPanel(12, BACKGROUND_COLOR, new Color(66, 66, 66));
@@ -667,7 +667,7 @@ public class MoveHistoryPanel extends JPanel {
     }
     
     private JButton createButton(String text) {
-        return createGlossyButton(text, 110, 34, new Font("Arial", Font.BOLD, 18));
+        return createGlossyButton(text, 110, 34, UiFonts.inter(Font.BOLD, 18));
     }
 
     private JButton createGlossyButton(String text, int w, int h, Font font) {

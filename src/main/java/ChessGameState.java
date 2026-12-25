@@ -720,8 +720,7 @@ abstract class ChessGameState extends JFrame {
         public void doLayout() {
             uiScale = Math.max(0.01, getWidth() / (double) SPELL_PANEL_W);
             if (titleLabel != null) {
-                titleLabel.setFont(new Font(
-                        "Arial", Font.BOLD, Math.max(8, spellScaled(16, uiScale))));
+                titleLabel.setFont(UiFonts.inter(Font.BOLD, Math.max(8, spellScaled(16, uiScale))));
             }
             if (titlePanel != null) {
                 titlePanel.setBounds(
@@ -1123,7 +1122,7 @@ abstract class ChessGameState extends JFrame {
             g2.fillRoundRect(badgeX, badgeY, badgeW, badgeH, 14, 14);
             g2.setColor(new Color(166, 213, 255));
             g2.drawRoundRect(badgeX, badgeY, badgeW - 1, badgeH - 1, 14, 14);
-            g2.setFont(new Font("Arial", Font.BOLD, 20));
+            g2.setFont(UiFonts.inter(Font.BOLD, 20));
             g2.setColor(Color.WHITE);
             String txt = value + " / 10";
             FontMetrics fm = g2.getFontMetrics();
@@ -1150,7 +1149,7 @@ abstract class ChessGameState extends JFrame {
         BufferedImage artImage;
         BufferedImage artGrayImage;
         SpellCardButton() {
-            setFont(new Font("Arial", Font.BOLD, 12));
+            setFont(UiFonts.inter(Font.BOLD, 12));
             setFocusPainted(false);
             setForeground(Color.WHITE);
             setContentAreaFilled(false);
@@ -1367,14 +1366,14 @@ abstract class ChessGameState extends JFrame {
             // Name text
             g2.setColor((!isEnabled() && !previewOnly) ? new Color(205, 205, 205) : Color.WHITE);
             int baseSize = previewOnly ? 13 : 14;
-            Font nameFont = new Font("Arial", Font.BOLD, baseSize);
+            Font nameFont = UiFonts.inter(Font.BOLD, baseSize);
             g2.setFont(nameFont);
             String nm = (spellName == null || spellName.isEmpty()) ? "Spell" : spellName;
             int maxW = w - 22;
             FontMetrics fm = g2.getFontMetrics();
             while (fm.stringWidth(nm) > maxW && baseSize > 10) {
                 baseSize--;
-                nameFont = new Font("Arial", Font.BOLD, baseSize);
+                nameFont = UiFonts.inter(Font.BOLD, baseSize);
                 g2.setFont(nameFont);
                 fm = g2.getFontMetrics();
             }
@@ -1391,7 +1390,7 @@ abstract class ChessGameState extends JFrame {
                 g2.drawOval(-3, -3, gemR * 2 - 1, gemR * 2 - 1);
 
                 g2.setColor((!isEnabled() && !previewOnly) ? new Color(218, 218, 218) : Color.WHITE);
-                g2.setFont(new Font("Arial", Font.BOLD, 16));
+                g2.setFont(UiFonts.inter(Font.BOLD, 16));
                 String costTxt = String.valueOf(spellCost);
                 FontMetrics cfm = g2.getFontMetrics();
                 g2.drawString(costTxt, 13 - cfm.stringWidth(costTxt) / 2, 18);
@@ -1399,7 +1398,7 @@ abstract class ChessGameState extends JFrame {
 
             if (previewOnly) {
                 g2.setColor(Color.WHITE);
-                g2.setFont(new Font("Arial", Font.BOLD, 13));
+                g2.setFont(UiFonts.inter(Font.BOLD, 13));
                 String nextTxt = "NEXT";
                 FontMetrics nfm = g2.getFontMetrics();
                 int nx2 = (w - nfm.stringWidth(nextTxt)) / 2;

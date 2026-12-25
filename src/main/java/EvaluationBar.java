@@ -248,7 +248,7 @@ public class EvaluationBar extends JPanel {
             label = String.format("%+.1f", evaluation / 100.0);
         }
 
-        g2.setFont(new Font("Arial", Font.BOLD, 11));
+        g2.setFont(UiFonts.inter(Font.BOLD, 11));
         FontMetrics fm = g2.getFontMetrics();
         int textX = (w - fm.stringWidth(label)) / 2;
 

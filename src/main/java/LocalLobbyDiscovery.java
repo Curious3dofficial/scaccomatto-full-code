@@ -23,9 +23,17 @@ final class LocalLobbyDiscovery {
     private LocalLobbyDiscovery() {
     }
 
+    /**
+     * Games found straight over the local network. Off on Windows: listening for other
+     * computers there brings up the Windows firewall question, and if it's refused (or the
+     * network is set to Public) a friend on the same Wi-Fi can't get in. There, games go over
+     * the internet instead, which works on any network and asks nothing.
+     */
+    static final boolean ON = !System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).contains("win");
+
     static Advertiser advertise(Lobby lobby) {
         Advertiser advertiser = new Advertiser(lobby);
-        advertiser.start();
+        if (ON) advertiser.start();
         return advertiser;
     }
 
@@ -43,6 +51,7 @@ final class LocalLobbyDiscovery {
     }
 
     private static List<Lobby> scan(int timeoutMs, String wantedCode) throws IOException {
+        if (!ON) return new ArrayList<>();
         Map<String, Lobby> lobbies = new LinkedHashMap<>();
         long deadline = System.currentTimeMillis() + Math.max(250, timeoutMs);
         try (DatagramSocket socket = new DatagramSocket(null)) {

@@ -13,12 +13,12 @@ public class OpeningNamePanel extends JPanel {
         setBorder(BorderFactory.createMatteBorder(0, 0, 2, 0, new Color(60, 60, 60)));
         
         JLabel titleLabel = new JLabel("Opening:");
-        titleLabel.setFont(new Font("Arial", Font.BOLD, 14));
+        titleLabel.setFont(UiFonts.inter(Font.BOLD, 14));
         titleLabel.setForeground(Color.GRAY);
         titleLabel.setBorder(BorderFactory.createEmptyBorder(5, 10, 0, 10));
         
         openingLabel = new JLabel("Start Position");
-        openingLabel.setFont(new Font("Arial", Font.BOLD, 16));
+        openingLabel.setFont(UiFonts.inter(Font.BOLD, 16));
         openingLabel.setForeground(TEXT_COLOR);
         openingLabel.setBorder(BorderFactory.createEmptyBorder(0, 10, 5, 10));
         

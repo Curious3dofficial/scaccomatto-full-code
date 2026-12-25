@@ -9,6 +9,7 @@ import java.util.Map;
 public final class UiFonts {
     private static final Font CINZEL = loadFont("/assets/fonts/Cinzel.ttf", "src/assets/fonts/Cinzel.ttf", "Serif");
     private static final Font INTER = loadFont("/assets/fonts/Inter.ttf", "src/assets/fonts/Inter.ttf", "SansSerif");
+    private static final Font BALOO = loadFont("/assets/fonts/Baloo2-ExtraBold.ttf", "src/assets/fonts/Baloo2-ExtraBold.ttf", "SansSerif");
 
     private UiFonts() {
     }
@@ -23,6 +24,19 @@ public final class UiFonts {
 
     public static Font uiRegular(float size) {
         return derive(INTER, size, TextAttribute.WEIGHT_REGULAR);
+    }
+
+    /**
+     * The game's own text font (Inter, shipped with the game) in place of a font the
+     * computer may or may not have, such as Arial or Segoe UI: the same on every computer.
+     */
+    public static Font inter(int style, float size) {
+        return derive(INTER, size, (style & Font.BOLD) != 0 ? TextAttribute.WEIGHT_BOLD : TextAttribute.WEIGHT_REGULAR);
+    }
+
+    /** The game's round display font (Baloo, shipped with the game), for headings and big buttons. */
+    public static Font baloo(int style, float size) {
+        return BALOO.deriveFont(size);
     }
 
     private static Font derive(Font base, float size, Float weight) {

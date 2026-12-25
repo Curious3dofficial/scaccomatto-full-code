@@ -38,7 +38,7 @@ public class Zoglin extends Piece {
     public void draw(Graphics g, int x, int y) {
         super.draw(g, x, y);
         g.setColor(new Color(198, 72, 56, 200));
-        g.setFont(new Font("Arial", Font.BOLD, 18));
+        g.setFont(UiFonts.inter(Font.BOLD, 18));
         g.drawString("Z", x + 28, y + 24);
     }
 

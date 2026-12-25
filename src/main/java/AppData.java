@@ -104,10 +104,15 @@ final class AppData {
         return dir().getAbsoluteFile().equals(defaultDir().getAbsoluteFile());
     }
 
-    /** The folder for showing: the home folder written as ~. */
+    /** The folder for showing (on Linux and Mac the home folder written as ~; Windows in full). */
     static String shown() {
+        return shown(dir());
+    }
+
+    static String shown(File f) {
+        String p = f.getAbsolutePath();
+        if (windows()) return p;                       // "~" means nothing to most Windows players
         String home = System.getProperty("user.home");
-        String p = dir().getAbsolutePath();
         return home != null && p.startsWith(home) ? "~" + p.substring(home.length()) : p;
     }
 

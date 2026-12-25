@@ -184,6 +184,7 @@ public class NetworkManager {
         this.listener = listener;
         this.hostCode = code == null ? "" : code;
         closing = false;
+        if (!LocalLobbyDiscovery.ON) return 0;          // Windows: over the internet only (see LocalLobbyDiscovery.ON)
         IOException last = null;
         ServerSocket server = null;
         for (int port = FIRST_GAME_PORT; port < FIRST_GAME_PORT + GAME_PORT_COUNT; port++) {

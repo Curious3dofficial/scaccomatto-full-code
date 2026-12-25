@@ -61,7 +61,7 @@ jobs:
           # ("another version is already installed"). So jpackage's own setup recipe (main.wxs) is
           # taken from a first pass and told to also replace the same version; the real installer is
           # then made with it. Players only ever see 1.3.0 (the hidden build number is in AppVersion).
-          $jpArgs = @("--type", "exe", "--name", "Scaccomatto", "--app-version", "$version", "--vendor", "Alekhine Studios", "--description", "Chess, with personality", "--input", "dist", "--main-jar", "scaccomatto-$version.jar", "--main-class", "Main", "--icon", "packaging/windows/scaccomatto.ico", "--add-modules", "java.se,jdk.crypto.ec,jdk.unsupported,jdk.localedata,jdk.zipfs", "--win-dir-chooser", "--win-shortcut", "--win-shortcut-prompt", "--win-menu", "--win-menu-group", "Scaccomatto", "--win-upgrade-uuid", "7c27d338-d9df-49a7-a747-aafaa13ef36c")
+          $jpArgs = @("--type", "exe", "--name", "Scaccomatto", "--app-version", "$version", "--vendor", "Alekhine Studios", "--description", "Chess, with personality", "--input", "dist", "--main-jar", "scaccomatto-$version.jar", "--main-class", "Main", "--icon", "packaging/windows/scaccomatto.ico", "--add-modules", "java.se,jdk.crypto.ec,jdk.unsupported,jdk.localedata,jdk.zipfs", "--java-options", "-Dsun.java2d.uiScale=1", "--win-dir-chooser", "--win-shortcut", "--win-shortcut-prompt", "--win-menu", "--win-menu-group", "Scaccomatto", "--win-upgrade-uuid", "7c27d338-d9df-49a7-a747-aafaa13ef36c")
           jpackage @jpArgs --temp jp-temp --dest jp-first
           $wxs = Get-ChildItem -Recurse jp-temp -Filter main.wxs | Select-Object -First 1
           if (-not $wxs) { Write-Error "jpackage's main.wxs wasn't found in its temp folder"; exit 1 }

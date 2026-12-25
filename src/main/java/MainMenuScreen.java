@@ -697,7 +697,7 @@ public class MainMenuScreen extends JPanel {
             setContentAreaFilled(false);
             setBorderPainted(false);
             setForeground(Color.WHITE);
-            setFont(new Font("SansSerif", Font.BOLD, 24));
+            setFont(UiFonts.baloo(Font.BOLD, 24));   // the game's own font, like the other big buttons
             setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
         }
 

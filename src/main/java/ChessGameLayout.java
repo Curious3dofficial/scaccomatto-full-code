@@ -1019,7 +1019,7 @@ abstract class ChessGameLayout extends ChessGameResults {
                 setContentAreaFilled(false);
                 setOpaque(false);
                 setCursor(new Cursor(Cursor.HAND_CURSOR));
-                setFont(new Font("Arial", Font.BOLD, 34));
+                setFont(UiFonts.inter(Font.BOLD, 34));
                 setForeground(Color.WHITE);
                 addMouseListener(new java.awt.event.MouseAdapter() {
                     @Override
