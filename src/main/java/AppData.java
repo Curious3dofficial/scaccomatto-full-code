@@ -83,6 +83,7 @@ final class AppData {
             }
             if (dir == null) dir = defaultDir();           // nothing works: as before
             if (!dir.equals(first)) fallbackNote = "couldn't use " + first + ", using " + dir;
+            finishOldMove(dir);
         }
         return dir;
     }
@@ -140,6 +141,11 @@ final class AppData {
         if (to.toPath().startsWith(from.toPath())) throw new IOException("The new folder can't be inside the current one.");
         if (from.toPath().startsWith(to.toPath())) throw new IOException("The new folder can't hold the current one.");
         String[] there = to.list();
+        if (to.exists() && there != null && there.length > 0 && leftoverOfOurs(to)) {
+            // what's left of an earlier Scaccomatto folder (say, moving back to the usual one)
+            deleteTree(to.toPath(), false);
+            there = to.list();
+        }
         if (to.exists() && there != null && there.length > 0) {
             throw new IOException("That folder already has files in it. Pick an empty one.");
         }
@@ -162,8 +168,47 @@ final class AppData {
             deleteTree(to.toPath(), true);
             throw new IOException("Couldn't save the new location.");
         }
-        // the copy is safe and in use from the next start: the old folder can go
+        // the copy is safe and in use from the next start: the old folder can go. Files this
+        // run still has open (on Windows: the log, the song playing) can't be removed yet, so
+        // the next start finishes the job.
         deleteTree(from.toPath(), true);
+        if (from.exists()) {
+            try {
+                AppSettings.root().put(OLD_KEY, from.getAbsolutePath());
+                AppSettings.root().flush();
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    /** An old folder the files were moved out of that couldn't be emptied yet (see moveTo). */
+    private static final String OLD_KEY = "oldDataFolder";
+
+    /** Only what Scaccomatto left there itself: an old folder of ours, or just its music and logs. */
+    private static boolean leftoverOfOurs(File f) {
+        String old = "";
+        try { old = AppSettings.root().get(OLD_KEY, ""); } catch (Exception ignored) { }
+        if (!old.isBlank() && new File(old).getAbsoluteFile().equals(f.getAbsoluteFile())) return true;
+        String[] names = f.list();
+        if (names == null || names.length == 0) return false;
+        for (String n : names) if (!n.equals("music") && !n.equals("logs")) return false;
+        return true;
+    }
+
+    /** At start-up: finishes removing an old folder left behind by a move (in the background). */
+    private static void finishOldMove(File inUse) {
+        String old = "";
+        try { old = AppSettings.root().get(OLD_KEY, ""); } catch (Exception ignored) { }
+        if (old.isBlank()) return;
+        File f = new File(old).getAbsoluteFile();
+        Thread t = new Thread(() -> {
+            if (!f.equals(inUse.getAbsoluteFile())) deleteTree(f.toPath(), true);
+            if (!f.exists() || f.equals(inUse.getAbsoluteFile())) {
+                try { AppSettings.root().remove(OLD_KEY); AppSettings.root().flush(); } catch (Exception ignored) { }
+            }
+        }, "old-folder-cleanup");
+        t.setDaemon(true);
+        t.start();
     }
 
     /** Back to the usual folder (~/.scaccomatto). */

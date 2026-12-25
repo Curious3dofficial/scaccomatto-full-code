@@ -251,9 +251,9 @@ public class SoundManager {
         } else {
             // WAV: open the Clip, start it, return the handle
             try {
-                AudioInputStream ain = AudioSystem.getAudioInputStream(soundFile.toURI().toURL());
                 Clip clip = newClip();
-                clip.open(ain);
+                // read into memory, then the file is let go (Windows can't move or delete an open file)
+                try (AudioInputStream ain = AudioSystem.getAudioInputStream(soundFile.toURI().toURL())) { clip.open(ain); }
                 setClipVolume(clip, fx);
                 clip.start();
                 SoundHandle handle = new SoundHandle(clip);
@@ -316,9 +316,9 @@ public class SoundManager {
         try {
             File f = resolveFileFromExtra(POPUP);
             if (f == null) return null;
-            AudioInputStream ain = AudioSystem.getAudioInputStream(f.toURI().toURL());
             Clip c = newClip();
-            c.open(ain);
+            // read into memory, then the file is let go (Windows can't move or delete an open file)
+            try (AudioInputStream ain = AudioSystem.getAudioInputStream(f.toURI().toURL())) { c.open(ain); }
             popupClip = c;
             popupDevice = device;
         } catch (Exception e) {
@@ -409,9 +409,9 @@ public class SoundManager {
             return (proc != null) ? new SoundHandle(proc) : null;
         } else {
             try {
-                AudioInputStream ain = AudioSystem.getAudioInputStream(soundFile.toURI().toURL());
                 Clip clip = newClip();
-                clip.open(ain);
+                // read into memory, then the file is let go (Windows can't move or delete an open file)
+                try (AudioInputStream ain = AudioSystem.getAudioInputStream(soundFile.toURI().toURL())) { clip.open(ain); }
                 if (fadeInMs > 0) {
                     fadeClipIn(clip, vol, fadeInMs);
                 } else {
@@ -468,9 +468,9 @@ public class SoundManager {
         if (musicFile == null) return null;
 
         try {
-            AudioInputStream ain = AudioSystem.getAudioInputStream(musicFile.toURI().toURL());
             Clip clip = newClip();
-            clip.open(ain);
+            // read into memory, then the file is let go (Windows can't move or delete an open file)
+            try (AudioInputStream ain = AudioSystem.getAudioInputStream(musicFile.toURI().toURL())) { clip.open(ain); }
             float base = volume;
             volume = Math.max(0f, Math.min(1f, base * musicGain()));
             if (fadeInMs > 0) {

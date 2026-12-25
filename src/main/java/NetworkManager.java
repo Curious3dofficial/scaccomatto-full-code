@@ -265,9 +265,21 @@ public class NetworkManager {
      * it). Quietly does nothing if internet play isn't set up or Firebase can't be reached:
      * the local-network game is still there either way.
      */
+    /**
+     * The internet couldn't be reached while hosting. If this game isn't open on the local
+     * network either (Windows never is, see LocalLobbyDiscovery.ON), nobody can join: say so
+     * rather than wait for ever.
+     */
+    private void noWayIn(Exception why) {
+        if (serverSocket != null || closing || claimed.get() || listener == null) return;
+        listener.onError(why == null
+                ? "Hosting a game needs an internet connection. Check that you're online and try again."
+                : "Couldn't host the game. " + Friendly.of(why));
+    }
+
     public void hostOnlineToo(boolean isPublic, String variant, String timeLabel,
                               int initialSeconds, int incrementSeconds) {
-        if (!OnlineRelay.available()) return;
+        if (!OnlineRelay.available()) { noWayIn(null); return; }
         final String code = hostCode;
         Thread t = new Thread(() -> {
             OnlineRelay r;
@@ -275,6 +287,7 @@ public class NetworkManager {
                 r = OnlineRelay.host(code, isPublic, variant, timeLabel, initialSeconds, incrementSeconds);
             } catch (Exception e) {
                 System.err.println("Internet hosting unavailable: " + e.getMessage());
+                noWayIn(e);
                 return;
             }
             if (closing || claimed.get()) { r.close(); return; }

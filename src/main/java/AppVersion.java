@@ -18,7 +18,7 @@ final class AppVersion {
     static final String CURRENT = "1.3.0";
 
     /** The hidden fix number within CURRENT (never shown). Bump it for each quiet fix. */
-    static final int BUILD = 3;
+    static final int BUILD = 4;
 
     /** Whether {@code other} ("1.2.3") is a later version than this one. Junk counts as not newer. */
     static boolean isNewer(String other) {
