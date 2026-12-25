@@ -142,8 +142,8 @@ final class AppData {
         if (from.toPath().startsWith(to.toPath())) throw new IOException("The new folder can't hold the current one.");
         String[] there = to.list();
         if (to.exists() && there != null && there.length > 0 && leftoverOfOurs(to)) {
-            // what's left of an earlier Scaccomatto folder (say, moving back to the usual one)
-            deleteTree(to.toPath(), false);
+            // what's left of the folder the game moved out of (say, moving back to the usual one)
+            clearLeftovers(to);
             there = to.list();
         }
         if (to.exists() && there != null && there.length > 0) {
@@ -172,9 +172,12 @@ final class AppData {
         // run still has open (on Windows: the log, the song playing) can't be removed yet, so
         // the next start finishes the job.
         deleteTree(from.toPath(), true);
-        if (from.exists()) {
+        String[] left = from.list();
+        if (from.exists() && left != null) {
             try {
+                // exactly what's left, so nothing put there later is ever touched
                 AppSettings.root().put(OLD_KEY, from.getAbsolutePath());
+                AppSettings.root().put(OLD_ITEMS_KEY, String.join("\n", left));
                 AppSettings.root().flush();
             } catch (Exception ignored) {
             }
@@ -183,15 +186,56 @@ final class AppData {
 
     /** An old folder the files were moved out of that couldn't be emptied yet (see moveTo). */
     private static final String OLD_KEY = "oldDataFolder";
+    /** The names of what was left in it, one per line: only these are ever removed. */
+    private static final String OLD_ITEMS_KEY = "oldDataFolderItems";
 
-    /** Only what Scaccomatto left there itself: an old folder of ours, or just its music and logs. */
-    private static boolean leftoverOfOurs(File f) {
+    private static List<String> oldItems() {
+        String s = "";
+        try { s = AppSettings.root().get(OLD_ITEMS_KEY, ""); } catch (Exception ignored) { }
+        List<String> out = new ArrayList<>();
+        for (String n : s.split("\n")) if (!n.isBlank() && !n.contains("/") && !n.contains("\\") && !n.equals("..")) out.add(n);
+        return out;
+    }
+
+    private static boolean isOldFolder(File f) {
         String old = "";
         try { old = AppSettings.root().get(OLD_KEY, ""); } catch (Exception ignored) { }
-        if (!old.isBlank() && new File(old).getAbsoluteFile().equals(f.getAbsoluteFile())) return true;
+        return !old.isBlank() && new File(old).getAbsoluteFile().equals(f.getAbsoluteFile());
+    }
+
+    /** Removes only the remembered leftovers from {@code f}, then {@code f} too if that empties it. */
+    private static void clearLeftovers(File f) {
+        for (String n : oldItems()) deleteTree(new File(f, n).toPath(), true);
+        String[] rest = f.list();
+        if (rest != null && rest.length == 0) f.delete();
+        if (!f.exists() || f.list() == null || oldItemsGone(f)) forgetOldFolder();
+    }
+
+    private static boolean oldItemsGone(File f) {
+        for (String n : oldItems()) if (new File(f, n).exists()) return false;
+        return true;
+    }
+
+    private static void forgetOldFolder() {
+        try {
+            AppSettings.root().remove(OLD_KEY);
+            AppSettings.root().remove(OLD_ITEMS_KEY);
+            AppSettings.root().flush();
+        } catch (Exception ignored) {
+        }
+    }
+
+    /**
+     * True only for the folder the game moved its files out of, holding nothing but what it
+     * left there itself. Any other folder -- even one with just a "music" or "logs" folder in
+     * it -- is someone's own and is never cleared.
+     */
+    private static boolean leftoverOfOurs(File f) {
+        if (!isOldFolder(f)) return false;
+        List<String> ours = oldItems();
         String[] names = f.list();
-        if (names == null || names.length == 0) return false;
-        for (String n : names) if (!n.equals("music") && !n.equals("logs")) return false;
+        if (names == null) return false;
+        for (String n : names) if (!ours.contains(n)) return false;
         return true;
     }
 
@@ -202,10 +246,8 @@ final class AppData {
         if (old.isBlank()) return;
         File f = new File(old).getAbsoluteFile();
         Thread t = new Thread(() -> {
-            if (!f.equals(inUse.getAbsoluteFile())) deleteTree(f.toPath(), true);
-            if (!f.exists() || f.equals(inUse.getAbsoluteFile())) {
-                try { AppSettings.root().remove(OLD_KEY); AppSettings.root().flush(); } catch (Exception ignored) { }
-            }
+            if (f.equals(inUse.getAbsoluteFile())) { forgetOldFolder(); return; }   // moved back: it's in use
+            clearLeftovers(f);
         }, "old-folder-cleanup");
         t.setDaemon(true);
         t.start();
@@ -310,7 +352,7 @@ final class AppData {
         out.setProperty("format", FORMAT);
         out.setProperty("version", "1");
         try (OutputStream o = Files.newOutputStream(f.toPath())) {
-            out.store(o, "Scaccomatto settings -- load this file in Settings > Storage & Data");
+            out.store(o, "Scaccomatto settings — load this file in Settings > Storage & Data");
         } catch (IOException e) {
             throw new IOException("Couldn't save the file there.");
         }

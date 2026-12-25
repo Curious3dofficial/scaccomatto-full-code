@@ -175,7 +175,7 @@ final class ShareCard {
         if (picks.isEmpty()) {
             g.setFont(AnalysisTheme.medium(20f));
             g.setColor(AnalysisTheme.TEXT_FAINT);
-            g.drawString("A quiet game -- no standout moves this time.", x, y + h / 2 + 7);
+            g.drawString("A quiet game — no standout moves this time.", x, y + h / 2 + 7);
             return;
         }
         int gap = 16, cw = (w - gap * 2) / 3;

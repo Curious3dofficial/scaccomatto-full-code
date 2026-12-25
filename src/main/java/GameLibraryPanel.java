@@ -44,7 +44,7 @@ final class GameLibraryPanel extends JPanel {
         if (games.isEmpty()) {
             AnalysisTheme.WrapText hint = new AnalysisTheme.WrapText(
                     "Games you run Game Review on show up here, so you can reopen them any time "
-                            + "-- with every line you explored.", 520,
+                            + "— with every line you explored.", 520,
                     AnalysisTheme.text(AnalysisTheme.k(18f)), AnalysisTheme.TEXT_FAINT);
             hint.setAlignmentX(LEFT_ALIGNMENT);
             list.add(hint);

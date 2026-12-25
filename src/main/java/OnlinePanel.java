@@ -1053,7 +1053,7 @@ public class OnlinePanel extends JPanel {
         joinGameHeader.onSearchTimeout = () -> {
             if (!matchmaking) return;
             stopMatchmaking();
-            setProgressStatus("No one found -- tap Join Game to look again");
+            setProgressStatus("No one found — tap Join Game to look again");
         };
         // Tap: find any open game on the local network with the same
         // variant + time control and join it -- or, if there isn't one,
@@ -1403,7 +1403,7 @@ public class OnlinePanel extends JPanel {
         // ...and on the internet too, so a friend anywhere can join with the same code.
         net.hostOnlineToo(false, selectedVariant, selectedPreset.label,
                 selectedPreset.initialSeconds, selectedPreset.incrementSeconds);
-        setProgressStatus("Hosting " + selectedVariant + " -- code " + code + ". Waiting for opponent...");
+        setProgressStatus("Hosting " + selectedVariant + " — code " + code + ". Waiting for opponent...");
         return true;
     }
 
@@ -2039,7 +2039,7 @@ public class OnlinePanel extends JPanel {
         FieldCheck.attach(joinCode.text, null, t -> t.length() < 6 ? "Game codes have 6 letters" : null);
         constrainToLobbyCode(joinCode.text);
         addField(joinPage, PopKit.label("Join code", null), joinCode, PopKit.u(56));
-        JLabel joinHint = new JLabel("Ask the host for their 6-letter code. You both need to be on the same network.");
+        JLabel joinHint = new JLabel("Ask the host for their 6-letter code.");
         joinHint.setFont(PopKit.ui(13, 500));
         joinHint.setForeground(PopKit.L_SUB);
         joinHint.setAlignmentX(Component.LEFT_ALIGNMENT);

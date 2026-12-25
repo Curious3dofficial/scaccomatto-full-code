@@ -457,7 +457,7 @@ public final class AnalysisHistoryPanel extends JPanel {
             if (entries.isEmpty()) {
                 g2.setFont(AnalysisTheme.medium(AnalysisTheme.k(18f)));
                 g2.setColor(AnalysisTheme.TEXT_FAINT);
-                String msg = OpeningExplorer.isReady() ? "Out of book -- no known opening lines from here."
+                String msg = OpeningExplorer.isReady() ? "Out of book — no known opening lines from here."
                         : "Loading the opening book…";
                 g2.drawString(msg, 24, top() + rowH / 2);
                 g2.dispose();

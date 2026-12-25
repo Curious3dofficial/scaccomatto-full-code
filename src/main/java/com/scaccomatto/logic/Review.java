@@ -247,8 +247,8 @@ public class Review {
         // Colour is a plain "#rrggbb" string, not java.awt.Color -- this class stays
         // toolkit-agnostic (no external engine needed, no UI toolkit needed either), so
         // any caller (Swing today, something else later) can parse it however it likes.
-        BOOK       ("",   "▤",  "Matches the opening book -- not independently graded.",  "#a9895f"),
-        FORCED     ("",   "▫",  "The only legal move -- no decision to grade.",           "#9a9a9a"),
+        BOOK       ("",   "▤",  "Matches the opening book — not independently graded.",  "#a9895f"),
+        FORCED     ("",   "▫",  "The only legal move — no decision to grade.",           "#9a9a9a"),
         BRILLIANT  ("!!", "◆◆", "An incredible, non-obvious move. All alternatives were much worse.", "#1fb6c9"),
         GREAT      ("!",  "◆",  "The only move that didn't let the position slip away.",  "#4f93d6"),
         BEST       ("",   "✓",  "The top engine move.",                                   "#6fb46a"),

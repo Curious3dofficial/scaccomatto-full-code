@@ -386,7 +386,7 @@ public class ChessGame extends ChessGameLayout {
             // the back arrow sits in the screen's top-left corner, like Analysis
             screenBackButton = new AnalysisTheme.IconButton(
                     AnalysisTheme.Glyph.BACK, true, "Back to menu", () -> {
-                        if (showGameConfirm("Exit Game", "Exit to main menu?", "Yes", "No")) {
+                        if (showGameConfirm("Exit Game", "Leave this game?", "Yes", "No")) {
                             exitToMenuQuickly();
                         }
                     });
@@ -629,7 +629,7 @@ public class ChessGame extends ChessGameLayout {
 
     AnalysisTheme.Button exitMenuBtn = new AnalysisTheme.Button(
         "Exit to Menu", AnalysisTheme.Kind.SECONDARY, () -> {
-        boolean confirm = showGameConfirm("Exit Game", "Exit to main menu?", "Yes", "No");
+        boolean confirm = showGameConfirm("Exit Game", "Leave this game?", "Yes", "No");
         if (confirm) {
             // Curtain closes over the game, the menu is switched to behind
             // it, then the curtain opens onto the menu.
@@ -914,7 +914,7 @@ public class ChessGame extends ChessGameLayout {
                 // Esc asks before leaving, like the Exit to Menu button
                 windowPanel.putClientProperty("scaccomatto.escape",
                         (Runnable) () -> {
-                            if (showGameConfirm("Exit Game", "Exit to main menu?", "Yes", "No")) exitToMenuQuickly();
+                            if (showGameConfirm("Exit Game", "Leave this game?", "Yes", "No")) exitToMenuQuickly();
                         });
                 appHost.showEmbeddedScreen(windowPanel, this::cleanupEmbeddedGame);
                 appHost.finishGameLaunchOverlay(windowPanel);
@@ -975,6 +975,11 @@ public class ChessGame extends ChessGameLayout {
             // the bot may have been asked to move while the question was open
             if (botMoveInProgress || isBotTurnToMove() || gameOver) return;
             board.takebackMove();
+            // the move list, opening name and material count go back with the board
+            lastOpeningTitle = "";
+            refreshOpeningTitle();
+            syncThemedGameHistory();
+            refreshCapturedMaterialUI();
         }
 
         /** The moves a takeback removes (your last move and the bot's reply), oldest first, as {who, "3. Bc4"}. */

@@ -608,7 +608,9 @@ abstract class ChessGameLayout extends ChessGameResults {
                 if (themedGameHistoryPanel != null) themedGameHistoryPanel.setOpeningTitle("");
                 return;
             }
-            if (isChess960Variant()) {      // the classical opening names don't apply
+            // Chess960: the classical opening names don't apply. Fog of War: naming the
+            // opening would give away the moves you aren't meant to see.
+            if (isChess960Variant() || "Fog of War".equalsIgnoreCase(gameVariant)) {
                 if (moveHistoryPanel != null) moveHistoryPanel.setOpeningTitle(variantTitle());
                 if (themedGameHistoryPanel != null) themedGameHistoryPanel.setOpeningTitle(variantTitle());
                 return;
@@ -654,9 +656,11 @@ abstract class ChessGameLayout extends ChessGameResults {
             themedGameNodes.add(themedGameTree.root());
             int count = Math.min(moves.size(), before.size());
             for (int i = 0; i < count; i++) {
-                String san = AnalysisGame.uciToSan(before.get(i), moves.get(i));
-                if (san == null || san.isBlank()) san = moves.get(i);
                 String fenAfter = i + 1 < fens.size() ? fens.get(i + 1) : board.generateFEN();
+                // castling first: in Chess960 the king may move one square and look like a plain king move
+                String san = MoveMarks.castling(before.get(i), fenAfter);
+                if (san == null) san = AnalysisGame.uciToSan(before.get(i), moves.get(i));
+                if (san == null || san.isBlank()) san = moves.get(i);
                 san = Board.markKingBlownUp(san, fenAfter, board.isAtomicMode());
                 themedGameNodes.add(themedGameTree.play(san, fenAfter));
             }
@@ -670,7 +674,7 @@ abstract class ChessGameLayout extends ChessGameResults {
                     themedGameNodes.size() > 1);
             if (!gameStarted) {
                 themedGameHistoryPanel.setFooterActions("Exit to Menu", () -> {
-                            if (showGameConfirm("Exit Game", "Exit to main menu?", "Yes", "No")) {
+                            if (showGameConfirm("Exit Game", "Leave this game?", "Yes", "No")) {
                                 exitToMenuQuickly();
                             }
                         },

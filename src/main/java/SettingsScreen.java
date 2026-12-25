@@ -1709,7 +1709,7 @@ public class SettingsScreen extends JPanel {
         JComponent top = null;
         switch (c) {
             case GENERAL: {
-                rows.add(soonRow("Language", "English for now -- more languages later",
+                rows.add(soonRow("Language", "English for now — more languages later",
                         new Dropdown(new String[]{"English"}, 0, null, null)));
                 rows.add(toggleRow("Confirm before quitting", "Ask before the app closes",
                         AppSettings.confirmQuit(), v -> AppSettings.setBool("confirmQuit", v)));
@@ -1853,7 +1853,7 @@ public class SettingsScreen extends JPanel {
                         AppSettings.allowBotTakebacks(), v -> AppSettings.setBool("allowBotTakebacks", v)));
                 rows.add(toggleRow("Ask before taking back", "Show which moves will be undone, and check first",
                         AppSettings.confirmBotTakebacks(), v -> AppSettings.setBool("confirmBotTakebacks", v)));
-                rows.add(soonRow("Play style", "Aggressive / positional bots -- not supported by the engine yet",
+                rows.add(soonRow("Play style", "Aggressive / positional bots — not supported by the engine yet",
                         new Dropdown(new String[]{"Balanced"}, 0, null, null)));
                 break;
             }
@@ -1921,7 +1921,7 @@ public class SettingsScreen extends JPanel {
                 boolean signedIn = session != null && session.profile() != null;
                 String who = signedIn ? session.profile().profileName() + "  (@" + session.profile().username() + ")"
                         : AccountPopup.accountsAvailable() ? "Not signed in"
-                        : "Playing as " + AppSettings.guestName() + " -- accounts are coming soon";
+                        : "Playing as " + AppSettings.guestName() + " — accounts are coming soon";
                 if (!signedIn && !AccountPopup.accountsAvailable()) {
                     rows.add(soonRow("Account", who, new PillButton("Log in", PillButton.Kind.PRIMARY, () -> { })));
                 } else
@@ -2156,7 +2156,7 @@ public class SettingsScreen extends JPanel {
         AccountPopup.signOutQuietly();
         rebuildCurrent();
         notice("Account deleted", "Your account and everything stored with it are gone. "
-                + "Thanks for playing -- you can always make a new one.");
+                + "Thanks for playing — you can always make a new one.");
     }
 
     /** Like {@link #ask}, with a hidden text box; returns what was typed, or null if cancelled. */
@@ -2312,7 +2312,7 @@ public class SettingsScreen extends JPanel {
                 job.run();
                 SwingUtilities.invokeLater(() -> SpinnerLoader.restart(f, "storage",
                         () -> storageMessage(false, "Restart Scaccomatto",
-                                "It's done -- close Scaccomatto and open it again to finish.")));
+                                "It's done — close Scaccomatto and open it again to finish.")));
             } catch (Exception e) {
                 String why = Friendly.of(e);
                 SwingUtilities.invokeLater(() -> cover.hide(() -> storageMessage(false, failTitle, why)));

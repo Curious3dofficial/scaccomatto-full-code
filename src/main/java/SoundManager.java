@@ -348,6 +348,54 @@ public class SoundManager {
         }
     }
 
+    // ── sounds packed inside the game ───────────────────────────────────────
+    // Java plays sounds from files, so a sound inside the game's .jar is copied out once,
+    // into the game's own folder (sounds/), and that copy is used from then on. (It used to
+    // be a new file in the computer's Temp folder every time a sound played, only cleaned up
+    // by a normal quit.)
+    private static final java.util.Map<String, File> EXTRACTED = new ConcurrentHashMap<>();
+
+    private static File extracted(URL res) throws java.io.IOException {
+        String key = res.toString();
+        File known = EXTRACTED.get(key);
+        if (known != null && known.isFile()) return known;
+        byte[] data;
+        try (java.io.InputStream in = res.openStream()) { data = in.readAllBytes(); }
+        String path = res.getPath();
+        String name = path.substring(path.lastIndexOf("/assets/") >= 0 ? path.lastIndexOf("/assets/") + 8 : 0)
+                .replaceAll("[^A-Za-z0-9._-]", "_");
+        File dir = new File(AppData.dir(), "sounds");
+        dir.mkdirs();
+        File f = new File(dir, name);
+        if (!f.isFile() || f.length() != data.length) {
+            File part = new File(dir, name + ".part");
+            java.nio.file.Files.write(part.toPath(), data);
+            try {
+                java.nio.file.Files.move(part.toPath(), f.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            } catch (java.io.IOException inUse) {
+                // (Windows: in use by a sound playing right now) the fresh copy is just as good
+                f = part;
+            }
+        }
+        EXTRACTED.put(key, f);
+        return f;
+    }
+
+    static {
+        // sound files an earlier version left in Temp when it was force-closed
+        Thread t = new Thread(() -> {
+            File[] old = new File(System.getProperty("java.io.tmpdir")).listFiles((dir, n) ->
+                    n.startsWith("chess_snd_") || n.startsWith("chess_extra_")
+                            || n.startsWith("chess_music_") || n.startsWith("chess_spell_snd_"));
+            if (old == null) return;
+            long hourAgo = System.currentTimeMillis() - 3_600_000L;
+            for (File f : old) if (f.isFile() && f.lastModified() < hourAgo) f.delete();
+        }, "old-temp-sounds");
+        t.setDaemon(true);
+        t.setPriority(Thread.MIN_PRIORITY);
+        t.start();
+    }
+
     /** Play a sound from src/assets/extras (or /assets/extras on classpath). */
     public static SoundHandle playExtraSound(String fileName) {
         if (!soundEnabled || fileName == null || fileName.trim().isEmpty()) return null;
@@ -737,13 +785,7 @@ public class SoundManager {
             if (res != null) {
                 if (res.getProtocol().equals("file")) return new File(res.toURI());
                 String ext = fileName.substring(fileName.lastIndexOf('.'));
-                File tmp = File.createTempFile("chess_snd_", ext);
-                tmp.deleteOnExit();
-                try (java.io.InputStream in  = res.openStream();
-                     java.io.OutputStream out = new java.io.FileOutputStream(tmp)) {
-                    in.transferTo(out);
-                }
-                return tmp;
+                return extracted(res);
             }
         } catch (Exception ignored) {}
         return null;
@@ -764,13 +806,7 @@ public class SoundManager {
             if (res != null) {
                 if (res.getProtocol().equals("file")) return new File(res.toURI());
                 String ext = fileName.contains(".") ? fileName.substring(fileName.lastIndexOf('.')) : ".tmp";
-                File tmp = File.createTempFile("chess_extra_", ext);
-                tmp.deleteOnExit();
-                try (java.io.InputStream in  = res.openStream();
-                     java.io.OutputStream out = new java.io.FileOutputStream(tmp)) {
-                    in.transferTo(out);
-                }
-                return tmp;
+                return extracted(res);
             }
         } catch (Exception ignored) {}
         return null;
@@ -831,13 +867,7 @@ public class SoundManager {
             if (res != null) {
                 if (res.getProtocol().equals("file")) return new File(res.toURI());
                 String ext = fileName.contains(".") ? fileName.substring(fileName.lastIndexOf('.')) : ".tmp";
-                File tmp = File.createTempFile("chess_music_", ext);
-                tmp.deleteOnExit();
-                try (java.io.InputStream in  = res.openStream();
-                     java.io.OutputStream out = new java.io.FileOutputStream(tmp)) {
-                    in.transferTo(out);
-                }
-                return tmp;
+                return extracted(res);
             }
         } catch (Exception ignored) {}
         return null;
@@ -858,13 +888,7 @@ public class SoundManager {
             if (res != null) {
                 if (res.getProtocol().equals("file")) return new File(res.toURI());
                 String ext = fileName.contains(".") ? fileName.substring(fileName.lastIndexOf('.')) : ".tmp";
-                File tmp = File.createTempFile("chess_spell_snd_", ext);
-                tmp.deleteOnExit();
-                try (java.io.InputStream in  = res.openStream();
-                     java.io.OutputStream out = new java.io.FileOutputStream(tmp)) {
-                    in.transferTo(out);
-                }
-                return tmp;
+                return extracted(res);
             }
         } catch (Exception ignored) {}
         return null;

@@ -238,7 +238,7 @@ abstract class ChessGameResults extends ChessGameOnline {
         if (!reviewVariantAllowed()) {
             showGamePopup("Review", "Game Review works on classic chess games. This one is a different mode.");
         } else if (!gameFinished) {
-            showGamePopup("Review", "Finish the game first -- then Review opens it straight in Game Review.");
+            showGamePopup("Review", "Finish the game first — then Review opens it straight in Game Review.");
         } else if (board == null || board.getUciMoveHistoryFromStates().isEmpty()) {
             showGamePopup("Review", "There are no moves to review in this game.");
         } else {
@@ -631,7 +631,7 @@ abstract class ChessGameResults extends ChessGameOnline {
                     {"Offer Draw", (Runnable) this::onOfferDraw, AnalysisTheme.TEXT_DARK},
                     {"Resign", (Runnable) this::onLocalResignRequest, new Color(240, 112, 92)},
                     {"Exit to Menu", (Runnable) () -> {
-                        if (showGameConfirm("Exit Game", "Exit to main menu?", "Yes", "No")) exitToMenuQuickly();
+                        if (showGameConfirm("Exit Game", "Leave this game?", "Yes", "No")) exitToMenuQuickly();
                     }, AnalysisTheme.TEXT_DARK},
             };
             // greyed out once the game is over in any way (mate, draw, time, resignation...)

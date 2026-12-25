@@ -2740,7 +2740,7 @@ public class AnalysisGame extends JFrame {
 
         if (!replaying && pendingSan != null) {
             int siblingsBefore = tree.current().children.size();
-            tree.play(pendingSan, fen);
+            tree.play(MoveMarks.withCheck(pendingSan, fen), fen);
             // a brand-new side line: a move added where another one already existed
             if (siblingsBefore > 0 && tree.current().parent != null
                     && tree.current().parent.children.size() > siblingsBefore) {
@@ -3577,8 +3577,11 @@ public class AnalysisGame extends JFrame {
                 AnalysisHistoryPanel.decodeEscapes(opening == null ? "" : opening), date);
 
         // the picture itself, scaled to fit the screen
-        int screenH = overlayHost().getGraphicsConfiguration().getBounds().height;
-        int ph = Math.max(320, Math.min(740, screenH - 420));
+        // the panel's own parts (icon, title, buttons) grow with the screen too, so leave room
+        // for them at their real size, measured against the window it opens in
+        int winH = overlayHost().getHeight();
+        if (winH <= 0) winH = overlayHost().getGraphicsConfiguration().getBounds().height;
+        int ph = Math.max(260, Math.min(740, Math.round(winH * 0.94f) - PopKit.u(340)));
         int pw = Math.round(ph * ShareCard.W / (float) ShareCard.H);
         java.awt.image.BufferedImage preview = AnalysisTheme.downscale(img, pw);
         AcctKit.Tween[] shineRef = new AcctKit.Tween[1];
@@ -3623,11 +3626,14 @@ public class AnalysisGame extends JFrame {
             String stamp = new java.text.SimpleDateFormat("yyyy-MM-dd").format(new java.util.Date(date));
             java.io.File dir = new java.io.File(System.getProperty("user.home"), "Pictures");
             if (!dir.isDirectory()) dir = new java.io.File(System.getProperty("user.home"));
-            JFileChooser fc = new JFileChooser(dir);
-            fc.setDialogTitle("Save review picture");
-            fc.setSelectedFile(new java.io.File(dir, "scaccomatto-review-" + stamp + ".png"));
-            if (fc.showSaveDialog(BigPopup.realOwner(activeWindow)) != JFileChooser.APPROVE_OPTION) return;
-            java.io.File f = fc.getSelectedFile();
+            Window owner = BigPopup.realOwner(activeWindow);
+            FileDialog fd = owner instanceof Dialog ? new FileDialog((Dialog) owner, "Save review picture", FileDialog.SAVE)
+                    : new FileDialog(owner instanceof Frame ? (Frame) owner : null, "Save review picture", FileDialog.SAVE);
+            fd.setDirectory(dir.getAbsolutePath());
+            fd.setFile("scaccomatto-review-" + stamp + ".png");
+            fd.setVisible(true);
+            if (fd.getFile() == null) return;
+            java.io.File f = new java.io.File(fd.getDirectory(), fd.getFile());
             if (!f.getName().toLowerCase().endsWith(".png")) f = new java.io.File(f.getParentFile(), f.getName() + ".png");
             try {
                 javax.imageio.ImageIO.write(img, "png", f);
