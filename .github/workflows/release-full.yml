@@ -1,9 +1,9 @@
 # Builds the FULL game for Windows and Linux on GitHub's computers and puts both
-# installers on the paid site's repo (scaccomatto-full, release "v<version>").
+# installers on the website's repo (scaccomatto-full-site, release "v<version>").
 # Nothing is uploaded from your own computer, so it's quick even on a slow connection.
 #
 # Run it with:  gh workflow run release-full.yml --repo Curious3dofficial/scaccomatto-full-code --ref master
-# Needs the DOWNLOAD_TOKEN secret (a GitHub token that can write to scaccomatto-full).
+# Needs the DOWNLOAD_TOKEN secret (a GitHub token that can write to scaccomatto-full-site).
 
 name: Release full version
 

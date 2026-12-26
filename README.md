@@ -62,7 +62,7 @@ The full game updates Argus by itself. After changing the engine:
 bash publish-argus.sh
 ```
 
-It builds Argus, makes sure it can still find a move, signs it and uploads it to the `engine` release on scaccomatto-free-site. Games pick it up in the background and switch over next launch. If the new one breaks, they fall back to the Argus they shipped with. (Scaccomatto Free never updates its engine.)
+It builds Argus, makes sure it can still find a move, signs it and uploads it to the `engine` release on scaccomatto-full-site. Games pick it up in the background and switch over next launch. If the new one breaks, they fall back to the Argus they shipped with. (Scaccomatto Free never updates its engine.)
 
 First time only: `java tools/ArgusPublish.java keygen` makes the signing key in `~/.scaccomatto-signing/`. Back it up and never commit it. After each publish, commit `src/main/assets/engine/argus.version`.
 
